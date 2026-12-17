@@ -19,6 +19,16 @@ try {
     assert.equal(await page.locator("footer strong").textContent(), "Jose Luis Landivar Scott");
     assert.match(await page.locator("footer").textContent(), /Texas A&M AgriLife Research/);
   }
+  const credits = page.locator("details.maplibregl-ctrl-attrib");
+  const toggle = credits.locator("summary");
+  await toggle.waitFor();
+  assert.equal(await credits.evaluate(el => el.open), false);
+  const legend = await page.locator(".map-legend").boundingBox();
+  const info = await toggle.boundingBox();
+  assert.ok(Math.abs(legend.y + legend.height / 2 - info.y - info.height / 2) < 2);
+  await toggle.click();
+  assert.equal(await credits.evaluate(el => el.open), true);
+  await toggle.click();
   await button("Load sample field").click();
   await page.getByText("mosaic.tif", { exact: true }).waitFor();
   const run = button("Run");
@@ -26,6 +36,10 @@ try {
   await button("Cancel").click();
   assert.equal(await button("CSV").count(), 0);
   await run.click();
+  const summary = page.locator(".alignment-summary");
+  await summary.waitFor();
+  assert.equal(await summary.evaluate(el => el.open), false);
+  await summary.locator("summary").click();
   await button("CSV").waitFor();
   assert.ok(await page.locator(".map-root.maplibregl-map").evaluate((el) => el.clientHeight > 300));
   for (const format of ["CSV", "GeoJSON", "Shapefile", "GeoPackage", "Summary"]) {

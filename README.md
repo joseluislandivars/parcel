@@ -4,7 +4,16 @@ Parcel aligns field plot boundaries with a drone orthomosaic. Each polygon moves
 
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/main.zip) and extract the ZIP to a writable folder. Double-click **Start.command** on macOS or **Start.cmd** on Windows. Keep the terminal open while you work. Press **Ctrl+C** to stop.
+[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/main.zip) and extract the ZIP to a writable folder.
+
+- **macOS** — Open Terminal and run the command below if you extracted the ZIP in Downloads. If you moved the folder, open Terminal there and run `bash start.sh`.
+- **Windows** — Double-click **Start.cmd** in the extracted folder.
+
+```sh
+cd "$HOME/Downloads/parcel-main" && bash start.sh
+```
+
+Keep the terminal open while you work. Press **Ctrl+C** to stop.
 
 The first launch needs internet access and can take several minutes. The launcher uses Node.js 24 if installed. Otherwise it downloads and verifies a copy in this folder. Reopen the same launcher to use the saved build.
 

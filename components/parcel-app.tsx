@@ -399,7 +399,7 @@ export function ParcelApp() {
                 <label><input type="checkbox" checked={showOriginal} onChange={(event) => setShowOriginal(event.target.checked)} /> {t("Original")}</label>
                 <label><input type="checkbox" checked={showShifted} onChange={(event) => setShowShifted(event.target.checked)} /> {t("Re-centered")}</label>
               </div>
-              <details open><summary className="cursor-pointer text-sm font-medium">{t("Summary")}</summary>
+              <details className="alignment-summary"><summary className="cursor-pointer text-sm font-medium">{t("Summary")}</summary>
               <p className="mt-1 text-sm">{t(result.method === "chm" ? "Provided CHM" : result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
               <p className="text-sm text-muted">
                 {fillText("Median shift {m} m", { m: num(medianShift(result)) })}
@@ -459,7 +459,7 @@ export function ParcelApp() {
           </div>
         </div>
       ) : null}
-      <div className="pointer-events-none absolute bottom-14 left-14 z-20 hidden items-center gap-3 rounded-full bg-white/90 px-3 py-1.5 text-xs text-ink shadow min-[950px]:flex">
+      <div className="map-legend pointer-events-none absolute z-20 items-center rounded-full bg-white/90 px-3 text-xs text-ink shadow">
         <span>{t("Original")}</span>
         <span className="h-0 w-6 border-t border-dashed border-amber-500" />
         <span className="text-blue">{t("Re-centered")}</span>

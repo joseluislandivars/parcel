@@ -2,6 +2,7 @@
 
 import { GeoJSONSource, Map, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
+import { useT } from "@/components/locale";
 import { BASEMAPS, type BasemapId } from "@/components/map/basemaps";
 import { styleKeepingCamera } from "@/lib/map-style";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -43,6 +44,7 @@ export function MapCanvas({
   image: MapImage | null;
   zoom: { dir: 1 | -1; n: number } | null;
 }) {
+  const t = useT();
   const node = useRef<HTMLDivElement>(null);
   const [fallback, setFallback] = useState(false);
   const [fallbackZoom, setFallbackZoom] = useState(0);
@@ -71,6 +73,13 @@ export function MapCanvas({
     }
     map.on("style.load", () => applyData(map, dataRef.current, rasterSettings.current));
     map.on("load", () => { const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(dataRef.current.image); if (bounds) map.fitBounds(bounds, { padding: fieldPadding(), duration: 0, maxZoom: 21 }); });
+    // Set compact mode before style data arrives so MapLibre leaves the details closed.
+    const credits = map.getContainer().querySelector<HTMLDetailsElement>(".maplibregl-ctrl-attrib");
+    if (credits) {
+      credits.classList.add("maplibregl-compact");
+      credits.classList.remove("maplibregl-compact-show");
+      credits.open = false;
+    }
     mapRef.current = map;
     return () => {
       map.remove();
@@ -79,6 +88,13 @@ export function MapCanvas({
     // The map is created once. Basemap changes are handled below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const creditsLabel = t("Map credits");
+  useEffect(() => {
+    const button = mapRef.current?.getContainer().querySelector(".maplibregl-ctrl-attrib-button");
+    button?.setAttribute("aria-label", creditsLabel);
+    button?.setAttribute("title", creditsLabel);
+  }, [creditsLabel]);
 
   useEffect(() => {
     const map = mapRef.current;

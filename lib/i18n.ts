@@ -25,6 +25,7 @@ export function subscribeLocale(listener: () => void) {
 
 /** English source text to Latin American Spanish. Product names stay as written. */
 export const ES: Record<string, string> = {
+  "Map credits": "Créditos del mapa",
   "Developed by": "Desarrollado por",
   "Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research.": "Parcel es un proyecto personal y no está afiliado ni respaldado por Texas A&M AgriLife Research.",
   "Clear": "Limpiar",
@@ -33,7 +34,7 @@ export const ES: Record<string, string> = {
   "Large files? Run locally": "¿Archivos grandes? Ejecuta la aplicación localmente",
   "Your browser uses this computer’s memory and processor. For large fields, use a desktop and close unused tabs.": "El navegador usa la memoria y el procesador de este equipo. Para campos grandes, usa una computadora de escritorio y cierra las pestañas que no necesites.",
   "Download ZIP": "Descargar ZIP",
-  "Extract the ZIP. Double-click Start.command on macOS or Start.cmd on Windows. Keep the terminal open.": "Descomprime el ZIP. Haz doble clic en Start.command en macOS o en Start.cmd en Windows. Mantén abierta la terminal.",
+  "Extract the ZIP. On macOS, copy the Terminal command from START HERE.txt. On Windows, double-click Start.cmd. Keep the terminal open.": "Descomprime el ZIP. En macOS, copia el comando de START HERE.txt en Terminal. En Windows, haz doble clic en Start.cmd. Mantén abierta la terminal.",
   "Open local app": "Abrir la aplicación local",
   "Choose None under Map style to work without online basemaps.": "Elige Ninguno en Estilo del mapa para trabajar sin mapas base en línea.",
   "Could not load the sample.": "No se pudo cargar el ejemplo.",
@@ -191,6 +192,7 @@ export const ES: Record<string, string> = {
 };
 
 export const PT: Record<string, string> = {
+  "Map credits": "Créditos do mapa",
   "Developed by": "Desenvolvido por",
   "Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research.": "Parcel é um projeto pessoal e não é afiliado nem endossado pela Texas A&M AgriLife Research.",
   "Clear": "Limpar",
@@ -345,7 +347,7 @@ export const PT: Record<string, string> = {
   "Large files? Run locally": "Arquivos grandes? Execute localmente",
   "Your browser uses this computer’s memory and processor. For large fields, use a desktop and close unused tabs.": "O navegador usa a memória e o processador deste computador. Para campos grandes, use um computador de mesa e feche as abas que não estiver usando.",
   "Download ZIP": "Baixar ZIP",
-  "Extract the ZIP. Double-click Start.command on macOS or Start.cmd on Windows. Keep the terminal open.": "Descompacte o ZIP. Clique duas vezes em Start.command no macOS ou em Start.cmd no Windows. Mantenha o terminal aberto.",
+  "Extract the ZIP. On macOS, copy the Terminal command from START HERE.txt. On Windows, double-click Start.cmd. Keep the terminal open.": "Descompacte o ZIP. No macOS, copie o comando de START HERE.txt no Terminal. No Windows, clique duas vezes em Start.cmd. Mantenha o terminal aberto.",
   "Open local app": "Abrir aplicativo local",
   "Choose None under Map style to work without online basemaps.": "Escolha Nenhum em Estilo do mapa para trabalhar sem mapas base on-line.",
   "Could not load the sample.": "Não foi possível carregar o exemplo.",
