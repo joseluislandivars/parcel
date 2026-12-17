@@ -435,7 +435,7 @@ export function ParcelApp() {
             </div>
           ) : null}
           <footer className="border-t border-black/5 px-4 py-3 text-xs leading-5 text-muted">
-            {t("Developed by")} <strong>Jose Luis Landivar Scott</strong>.{" "}
+            {t("Developed by")} <strong>Jose L. Landivar Scott</strong>.{" "}
             {t("Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research.")}
           </footer>
         </section>

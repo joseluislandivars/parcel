@@ -62,8 +62,8 @@ Run `npm run dev` for development. For the Python comparison test, activate a Py
 
 ## Credits
 
-Developed by **Jose Luis Landivar Scott**. Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research. [MIT license](LICENSE).
+Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research. [MIT license](LICENSE).
 
 ## How to cite
 
-Landivar Scott, Jose Luis. Parcel. 2026.
+Jose L. Landivar Scott. Parcel. 2026.
