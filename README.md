@@ -1,6 +1,8 @@
 # Parcel
 
-Parcel aligns field plot boundaries with a drone orthomosaic. Each polygon moves as a whole, preserving its size and shape. Run it locally on a desktop or laptop. Processing large images uses your computer’s memory and CPU.
+Parcel realigns plot boundaries on each drone orthomosaic for more accurate phenotyping. Georeferencing errors can shift a plot boundary onto the wrong plants, and the offset can vary between flights. Parcel moves each polygon without changing its size or shape.
+
+Run Parcel locally on a desktop or laptop. Processing large images uses your computer’s memory and CPU.
 
 ## Run locally
 
@@ -56,7 +58,7 @@ Run `npm run dev` for development. For the Python comparison test, activate a Py
 
 </details>
 
-[All four tools](https://joseluislandivars.github.io/nadir/) · Nadir, FieldYield, Parcel and Plot
+[Explore all field tools](https://joseluislandivars.github.io/field-tools/)
 
 ## Credits
 
