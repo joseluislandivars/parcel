@@ -32,6 +32,10 @@ describe("boundary import and export", () => {
     const shp = await parseBoundary("plots.zip", await zip.arrayBuffer());
     expect(shp.plots[0].properties).toMatchObject({ dx: 91, row: "original", parcel_dx: 0.5, parcel_row: 2 });
   });
+  it("keeps negative offsets numeric while escaping text", () => {
+    const shifts = [{ id: "-A", row: 1, dx: -0.3, dy: -0.145, shiftM: 0.333, flag: "ok" }];
+    expect(csvText(shifts).split("\n")[1]).toBe("'-A,1,-0.3,-0.145,0.333,ok");
+  });
   it("escapes spreadsheet formulas in CSV cells", () => {
     const shifts = ["=1+1", "+x", "-x", "@x", "\tx", "safe"].map((id) => ({ id, row: 1, dx: 0, dy: 0, shiftM: 0, flag: "ok" }));
     const lines = csvText(shifts).split("\n").slice(1);

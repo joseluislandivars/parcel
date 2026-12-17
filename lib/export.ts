@@ -52,7 +52,7 @@ export function geojsonText(plots: Plot[], shifts: PlotShift[], crs: Crs) {
 
 export function csvText(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) => ({ id: shift.id, rings: [] }))) {
   const { names, rows } = exportRows(plots, shifts);
-  return [names.map(csv).join(","), ...rows.map((row) => names.map((name) => csv(textValue(row[name]))).join(","))].join("\n");
+  return [names.map(csv).join(","), ...rows.map((row) => names.map((name) => csv(row[name])).join(","))].join("\n");
 }
 
 export function summaryText(shifts: PlotShift[], method: ChmMethod) {
@@ -77,7 +77,9 @@ function fmt(value: number) {
   return Number.isFinite(value) ? value.toFixed(3) : "";
 }
 
-function csv(value: string) {
+function csv(cell: unknown) {
+  if (typeof cell === "number" && Number.isFinite(cell)) return String(cell);
+  const value = textValue(cell);
   const safe = /^[=+\-@\t]/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }

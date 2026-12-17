@@ -5,6 +5,7 @@ import proj4 from "proj4";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast, Toaster } from "sonner";
+import { LocalRun, sampleFile } from "@/components/local-run";
 import { LanguageToggle, useDocumentLanguage, useFill, useT } from "@/components/locale";
 import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
@@ -60,6 +61,7 @@ export function ParcelApp() {
   const [mapMenuOpen, setMapMenuOpen] = useState(false);
   const [zoom, setZoom] = useState<{ dir: 1 | -1; n: number } | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
   const workerRef = useRef<Worker | null>(null);
   const mapMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -69,6 +71,57 @@ export function ParcelApp() {
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [mapMenuOpen]);
 
+  useEffect(() => () => workerRef.current?.terminate(), []);
+
+  function stopRun() {
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setRunning(false);
+    setProgress(null);
+  }
+
+  function clearAll() {
+    setBoundaryFile(null);
+    setParsed(null);
+    setRgbFile(null);
+    setInputImage(null);
+    setBandInfo(null);
+    setRasterInfo(null);
+    setDsmFile(null);
+    setChmFile(null);
+    setDtmFile(null);
+    setEdited(new Set());
+    setParams(DEFAULT_PARAMS);
+    setResult(null);
+    setShowOriginal(true);
+    setShowShifted(true);
+  }
+
+  async function loadSample() {
+    setLoading(true);
+    try {
+      const [plots, mosaic, heights] = await Promise.all([
+        sampleFile("plots.geojson"), sampleFile("mosaic.tif"), sampleFile("surface.tif"),
+      ]);
+      setBasemap("none");
+      const raster = await readRasterInfo(mosaic);
+      const boundary = await parseBoundary(plots.name, await plots.arrayBuffer());
+      const bands = await describeBands(mosaic);
+      setBoundaryFile(plots);
+      setParsed(reprojectGeoJson(boundary, raster.crs));
+      setRgbFile(mosaic);
+      setRasterInfo(raster);
+      setBandInfo(bands);
+      setDsmFile(heights);
+      setEdited(new Set());
+      setParams(DEFAULT_PARAMS);
+    } catch {
+      toast.error(t("Could not load the sample."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function chooseBoundary(file: File | null) {
     setBoundaryFile(file);
     setParsed(null);
@@ -77,12 +130,15 @@ export function ParcelApp() {
       setParsed(null);
       return;
     }
+    setLoading(true);
     try {
       const boundary = await parseBoundary(file.name, await file.arrayBuffer());
       setParsed(rgbFile ? reprojectGeoJson(boundary, (await readRasterInfo(rgbFile)).crs) : boundary);
     } catch (error) {
       setParsed(null);
       toast.error(t(error instanceof Error ? error.message : "The run failed."));
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -100,11 +156,13 @@ export function ParcelApp() {
   }
 
   async function chooseOrtho(file: File | null) {
+    setResult(null);
     setRgbFile(file);
     setInputImage(null);
     setBandInfo(null);
     setRasterInfo(null);
     if (!file) return;
+    setLoading(true);
     try {
       const [info, raster] = await Promise.all([describeBands(file), readRasterInfo(file)]);
       setRasterInfo(raster);
@@ -112,16 +170,18 @@ export function ParcelApp() {
       setBandPick(info.roles ?? { red: -1, green: -1, blue: -1 });
       if (boundaryFile) {
         const boundary = await parseBoundary(boundaryFile.name, await boundaryFile.arrayBuffer());
-        setParsed(reprojectGeoJson(boundary, (await readRasterInfo(file)).crs));
+        setParsed(reprojectGeoJson(boundary, raster.crs));
       }
     } catch (error) {
       setBandInfo(null);
       setParsed(null);
       toast.error(t(error instanceof Error ? error.message : "The run failed."));
+    } finally {
+      setLoading(false);
     }
   }
 
-  const suggestions = useMemo(() => parsed && rasterInfo && !parsed.crs.geographic && sameCrs(parsed.crs, rasterInfo.crs) ? suggestedParameters(parsed.plots, rasterInfo, params.search) : null, [parsed, rasterInfo, params.search]);
+  const suggestions = useMemo(() => parsed && rasterInfo && !parsed.crs.geographic && sameCrs(parsed.crs, rasterInfo.crs) ? suggestedParameters(parsed.plots, rasterInfo, Number.isFinite(params.search) ? params.search : undefined) : null, [parsed, rasterInfo, params.search]);
   useEffect(() => {
     if (!suggestions) return;
     // Keep manual edits while updating automatic suggestions.
@@ -132,8 +192,9 @@ export function ParcelApp() {
   const original = useMemo(() => toFeatures(parsed?.plots ?? null, parsed?.crs ?? null, null), [parsed]);
   const shifted = useMemo(() => {
     if (!result) return null;
+    const byId = new Map(result.shifts.map((shift) => [shift.id, shift]));
     const moved = result.boundary.plots.map((plot) => {
-      const shift = result.shifts.find((item) => item.id === plot.id);
+      const shift = byId.get(plot.id);
       if (!shift) return plot;
       return {
         ...plot,
@@ -149,6 +210,7 @@ export function ParcelApp() {
     if ([roles.red, roles.green, roles.blue].some((n) => n < 0)) return;
     const worker = new Worker(new URL("../workers/preview.worker.ts", import.meta.url));
     worker.onmessage = (event: MessageEvent<{ width: number; height: number; rgba: Uint8ClampedArray; error?: string }>) => {
+      worker.terminate();
       if (event.data.error) { toast.error(event.data.error); return; }
       const canvas = document.createElement("canvas"); canvas.width = event.data.width; canvas.height = event.data.height;
       const ctx = canvas.getContext("2d"); if (!ctx) return;
@@ -159,11 +221,15 @@ export function ParcelApp() {
     worker.postMessage({ file: rgbFile, bands: [roles.red, roles.green, roles.blue], multi: bandInfo.kind === "multi" });
     return () => worker.terminate();
   }, [rgbFile, rasterInfo, bandInfo, bandPick]);
-  const image = inputImage ?? previewImage(result);
+  const image = useMemo(() => inputImage ?? previewImage(result), [inputImage, result]);
 
   async function run() {
     if (!boundaryFile || !rgbFile || !dsmFile) {
       toast.error(t("Choose a boundary, an orthomosaic, and a DSM."));
+      return;
+    }
+    if (Object.entries(params).some(([key, value]) => typeof value === "number" && (!Number.isFinite(value) || value < 0 || (key === "res" && value === 0)))) {
+      toast.error(t("Use a positive resolution and nonnegative parameters."));
       return;
     }
     workerRef.current?.terminate();
@@ -180,6 +246,7 @@ export function ParcelApp() {
     setProgress({ pct: 2, label: "Opening the files" });
     setResult(null);
     worker.onmessage = (event: MessageEvent<{ type: string; pct?: number; label?: string; message?: string; resolution?: number; result?: RunResult }>) => {
+      if (workerRef.current !== worker) return;
       if (event.data.type === "resolution" && event.data.resolution != null) {
         const resolution = event.data.resolution;
         setEdited((current) => new Set(current).add("res"));
@@ -188,31 +255,35 @@ export function ParcelApp() {
         setProgress({ pct: event.data.pct ?? 0, label: event.data.label });
       } else if (event.data.type === "result" && event.data.result) {
         setResult(event.data.result);
-        setRunning(false);
-        setProgress(null);
-        worker.terminate();
+        stopRun();
       } else if (event.data.type === "error") {
         toast.error(t(event.data.message || "The run failed."));
-        setRunning(false);
-        setProgress(null);
-        worker.terminate();
+        stopRun();
       }
     };
-    worker.onerror = () => {
+    const fail = () => {
+      if (workerRef.current !== worker) return;
+      stopRun();
       toast.error(t("The run failed."));
-      setRunning(false);
-      setProgress(null);
     };
-    worker.postMessage({
-      boundaryName: boundaryFile.name,
-      boundary: await boundaryFile.arrayBuffer(),
-      rgb: rgbFile,
-      bands: bandInfo?.kind === "multi" ? bandPick : null,
-      dsm: dsmFile,
-      chm: chmFile,
-      dtm: dtmFile,
-      params,
-    });
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    try {
+      const bytes = await boundaryFile.arrayBuffer();
+      if (workerRef.current !== worker) return;
+      worker.postMessage({
+        boundaryName: boundaryFile.name,
+        boundary: bytes,
+        rgb: rgbFile,
+        bands: bandInfo?.kind === "multi" ? bandPick : null,
+        dsm: dsmFile,
+        chm: chmFile,
+        dtm: dtmFile,
+        params,
+      }, [bytes]);
+    } catch {
+      fail();
+    }
   }
 
   async function download(kind: "geojson" | "shp" | "gpkg" | "csv" | "summary") {
@@ -230,10 +301,10 @@ export function ParcelApp() {
       <Toaster theme="light" position="top-center" />
       <MapCanvas basemap={basemap} original={original} shifted={shifted} showOriginal={showOriginal} showShifted={showShifted} image={image} zoom={zoom} />
       <div className="map-chrome">
-        <div className="glass pointer-events-auto flex items-center gap-3 rounded-2xl px-3 py-2">
+        <div className="brand-bar glass pointer-events-auto flex items-center gap-2 pl-4 pr-2 py-2">
           <div className="min-w-0">
             <div className="text-[15px] font-semibold tracking-tight">Parcel</div>
-            <div className="text-xs text-muted">{t("Re-center plot boundaries on the orthomosaic.")}</div>
+            <p className="text-xs text-muted">{t("Re-center plot boundaries on the orthomosaic.")}</p>
           </div>
           <LanguageToggle />
         </div>
@@ -260,10 +331,17 @@ export function ParcelApp() {
             <h1 className="text-lg font-semibold tracking-tight">Parcel</h1>
             <span className="text-xs text-muted">{t("Files stay in this browser.")}</span>
           </div>
+          <LocalRun />
+          <fieldset disabled={running || loading} onChangeCapture={() => setResult(null)}>
+            {!boundaryFile && !rgbFile && !dsmFile && !chmFile && !dtmFile ? (
+              <button type="button" className="mx-4 mt-3 text-[13px] font-medium text-blue" onClick={loadSample}>
+                {t("Load sample field")}
+              </button>
+            ) : null}
           <div className="flex flex-col gap-1 px-4 py-2">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
             <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
-            {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={setBandPick} t={t} /> : null}
+            {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={(bands) => { setInputImage(null); setBandPick(bands); }} t={t} /> : null}
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
             <FileSlot label={t("CHM, optional")} hint="GeoTIFF" file={chmFile} accept=".tif,.tiff" onFile={setChmFile} />
             <FileSlot label={t("DTM, optional")} hint="GeoTIFF" file={dtmFile} accept=".tif,.tiff" onFile={setDtmFile} />
@@ -271,15 +349,15 @@ export function ParcelApp() {
           </div>
           <div className="border-t border-black/5 px-4 py-2">
             <h2 className="mb-1 text-sm font-medium">{t("Parameters")}</h2>
-            <div className="grid grid-cols-3 gap-x-2 gap-y-1">
+            <div className="grid grid-cols-2 min-[470px]:grid-cols-3 gap-x-2 gap-y-1">
               {PARAM_FIELDS.map((field) => (
                 <label key={field.key} className="field">
                   <span className="flex items-center">{t(field.label)}<ParameterInfo text={t(PARAMETER_HELP[field.key])} />{suggestions && field.key in suggestions && !edited.has(field.key) ? <span className="text-[10px]">{t("Auto")}</span> : null}</span>
                   <input
                     type="number"
                     step={field.step}
-                    value={params[field.key]}
-                    onChange={(event) => { setEdited((current) => new Set(current).add(field.key)); setParams((current) => ({ ...current, [field.key]: Number(event.target.value) })); }}
+                    value={Number.isNaN(params[field.key]) ? "" : params[field.key]}
+                    onChange={(event) => { setEdited((current) => new Set(current).add(field.key)); setParams((current) => ({ ...current, [field.key]: event.target.value === "" ? NaN : Number(event.target.value) })); }}
                   />
                 </label>
               ))}
@@ -293,12 +371,18 @@ export function ParcelApp() {
                 />
               </label>
             </div>
-            {suggestions ? <button type="button" className="mt-2 text-xs text-blue" onClick={() => { setEdited(new Set()); setParams((current) => ({ ...current, ...suggestions })); }}>{t("Reset to suggested")}</button> : null}
-            <Button className="mt-3 w-full" variant="primary" disabled={running} onClick={() => void run()}>
-              {running ? t("Running") : t("Run")}
-            </Button>
+            {suggestions ? <button type="button" className="mt-2 text-xs text-blue" onClick={() => { setResult(null); setEdited(new Set()); setParams((current) => ({ ...current, ...suggestions })); }}>{t("Reset to suggested")}</button> : null}
+          </div>
+          </fieldset>
+          <div className="px-4 pb-3">
+            <div className="flex gap-2">
+              <Button className="flex-1" variant={running ? "secondary" : "primary"} disabled={loading} onClick={running ? stopRun : run}>
+                {running ? t("Cancel") : t("Run")}
+              </Button>
+              <Button disabled={loading || running} onClick={clearAll}>{t("Clear")}</Button>
+            </div>
             {progress ? (
-              <div className="mt-3">
+              <div role="status" className="mt-3">
                 <div className="mb-1 flex justify-between text-xs text-muted">
                   <span>{t(progress.label)}</span>
                   <span>{Math.round(progress.pct)}%</span>
@@ -315,7 +399,7 @@ export function ParcelApp() {
                 <label><input type="checkbox" checked={showOriginal} onChange={(event) => setShowOriginal(event.target.checked)} /> {t("Original")}</label>
                 <label><input type="checkbox" checked={showShifted} onChange={(event) => setShowShifted(event.target.checked)} /> {t("Re-centered")}</label>
               </div>
-              <details><summary className="cursor-pointer text-sm font-medium">{t("Summary")}</summary>
+              <details open><summary className="cursor-pointer text-sm font-medium">{t("Summary")}</summary>
               <p className="mt-1 text-sm">{t(result.method === "chm" ? "Provided CHM" : result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
               <p className="text-sm text-muted">
                 {fillText("Median shift {m} m", { m: num(medianShift(result)) })}
@@ -354,7 +438,7 @@ export function ParcelApp() {
       </div>
       {detailsOpen ? (
         <div className="absolute inset-0 z-40 grid place-items-center bg-black/20 p-4" onClick={() => setDetailsOpen(false)}>
-          <div className="glass max-w-md rounded-3xl p-5" onClick={(event) => event.stopPropagation()} role="dialog" aria-labelledby="gcp-title">
+          <div className="glass max-h-[80dvh] overflow-auto max-w-md rounded-3xl p-5" onClick={(event) => event.stopPropagation()} role="dialog" aria-labelledby="gcp-title">
             <h2 id="gcp-title" className="text-base font-semibold">{t("Ground control")}</h2>
             <ul className="mt-2 flex list-disc flex-col gap-2 pl-4 text-sm leading-snug">
               <li>{t("A phone GPS is typically off by 3–5 m or more. That is not enough for plant height or biomass.")}</li>
@@ -371,7 +455,7 @@ export function ParcelApp() {
           </div>
         </div>
       ) : null}
-      <div className="pointer-events-none absolute bottom-14 left-14 z-20 hidden items-center gap-3 rounded-full bg-white/90 px-3 py-1.5 text-xs text-ink shadow md:flex">
+      <div className="pointer-events-none absolute bottom-14 left-14 z-20 hidden items-center gap-3 rounded-full bg-white/90 px-3 py-1.5 text-xs text-ink shadow min-[950px]:flex">
         <span>{t("Original")}</span>
         <span className="h-0 w-6 border-t border-dashed border-amber-500" />
         <span className="text-blue">{t("Re-centered")}</span>
@@ -468,6 +552,7 @@ function FileSlot({
   multiple?: boolean;
   onFiles?: (files: File[]) => void;
 }) {
+  const t = useT();
   return (
     <div className="file-row" onDragOver={onFiles ? (event) => event.preventDefault() : undefined} onDrop={onFiles ? (event) => { event.preventDefault(); onFiles(Array.from(event.dataTransfer.files)); } : undefined}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -488,7 +573,7 @@ function FileSlot({
             event.target.value = "";
           }}
         />
-        <span className="inline-flex h-8 items-center rounded-full bg-black/5 px-3 text-[13px]">{label}</span>
+        <span className="inline-flex h-8 cursor-pointer items-center rounded-full bg-black/5 px-3 text-[13px]">{file ? t("Replace") : t("Choose")}</span>
       </label>
     </div>
   );
@@ -497,10 +582,11 @@ function FileSlot({
 function toFeatures(plots: Plot[] | null, crs: Crs | null, shifts: RunResult["shifts"] | null): GeoJSON.FeatureCollection | null {
   if (!plots || !crs?.proj4) return null;
   try {
+    const byId = new Map(shifts?.map((shift) => [shift.id, shift]));
     return {
       type: "FeatureCollection",
       features: plots.map((plot) => {
-        const shift = shifts?.find((item) => item.id === plot.id);
+        const shift = byId.get(plot.id);
         return {
           type: "Feature",
           properties: { id: plot.id, ok: !shift || shift.flag === "ok" ? 1 : 0 },

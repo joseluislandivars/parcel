@@ -13,6 +13,19 @@ export type MapImage = {
   coordinates: [[number, number], [number, number], [number, number], [number, number]];
 };
 
+// Reserve space for the controls and the results sheet, including on phones.
+function fieldPadding() {
+  const wide = window.innerWidth >= 768;
+  const sheet = document.querySelector(".sheet-frame")?.getBoundingClientRect();
+  const chrome = document.querySelector(".map-chrome")?.getBoundingClientRect();
+  return {
+    left: 24,
+    top: Math.min((chrome?.bottom ?? 100) + 12, window.innerHeight * 0.32),
+    right: wide && sheet ? window.innerWidth - sheet.left + 24 : 24,
+    bottom: !wide && sheet ? window.innerHeight - sheet.top + 10 : 32,
+  };
+}
+
 export function MapCanvas({
   basemap,
   original,
@@ -57,7 +70,7 @@ export function MapCanvas({
       return;
     }
     map.on("style.load", () => applyData(map, dataRef.current, rasterSettings.current));
-    map.on("load", () => { const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(dataRef.current.image); if (bounds) map.fitBounds(bounds, { padding: 48, duration: 0, maxZoom: 20 }); });
+    map.on("load", () => { const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(dataRef.current.image); if (bounds) map.fitBounds(bounds, { padding: fieldPadding(), duration: 0, maxZoom: 21 }); });
     mapRef.current = map;
     return () => {
       map.remove();
@@ -86,7 +99,7 @@ export function MapCanvas({
     (map.getSource("shifted") as GeoJSONSource).setData(shifted ?? empty());
     syncImage(map, image, rasterSettings.current);
     const bounds = boundsOf(shifted ?? original) ?? imageBounds(image);
-    if (bounds) map.fitBounds(bounds, { padding: 48, duration: 400, maxZoom: 20 });
+    if (bounds) map.fitBounds(bounds, { padding: fieldPadding(), duration: 400, maxZoom: 21 });
   }, [original, shifted, image]);
 
   useEffect(() => {
