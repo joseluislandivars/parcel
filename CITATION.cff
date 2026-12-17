@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use Parcel in your research, please cite this version."
+type: software
+title: "Parcel"
+authors:
+  - family-names: "Landivar Scott"
+    given-names: "Jose L."
+version: "1.0.0"
+date-released: 2026-12-17
+repository-code: "https://github.com/joseluislandivars/parcel"
+url: "https://github.com/joseluislandivars/parcel/releases/tag/v1.0.0"
+license: MIT

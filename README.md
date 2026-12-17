@@ -6,13 +6,13 @@ Run Parcel locally on a desktop or laptop. Processing large images uses your com
 
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/main.zip) and extract the ZIP before starting the app.
+[Download Parcel v1.0.0 for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.0.0/parcel-1.0.0.zip) and extract the ZIP before starting the app.
 
 - **macOS** — Double-click the ZIP in Finder, then run the command below in Terminal if the folder is in Downloads. If you moved the folder, open Terminal there and run `bash start.sh`.
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 
 ```sh
-cd "$HOME/Downloads/parcel-main" && bash start.sh
+cd "$HOME/Downloads/parcel-1.0.0" && bash start.sh
 ```
 
 Keep the terminal open while you work. Press **Ctrl+C** to stop.
@@ -66,4 +66,4 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
 ## How to cite
 
-Jose L. Landivar Scott. Parcel. 2026.
+Jose L. Landivar Scott (2026). *Parcel* ([v1.0.0](https://github.com/joseluislandivars/parcel/releases/tag/v1.0.0)).
