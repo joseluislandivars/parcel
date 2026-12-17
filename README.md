@@ -1,6 +1,6 @@
 # Parcel
 
-Parcel aligns field plot boundaries with a drone orthomosaic. Each polygon moves as a whole, preserving its size and shape. Try the [web app](https://parcel.apps.grok.bot) with a sample field or run it locally for large flights.
+Parcel aligns field plot boundaries with a drone orthomosaic. Each polygon moves as a whole, preserving its size and shape. Open the [web app](https://parcel.apps.grok.bot) for a quick check. For large flights or the sample below, use the local version.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ Open [127.0.0.1:3847](http://127.0.0.1:3847). On later visits, run `npm start`. 
 
 ## Example output
 
-Choose **Load sample field → Run**. The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m east and 0.15 m south. Parcel estimates a median shift of **0.338 m**. Compare the blue outlines with the green canopy.
+In the local app, choose **Load sample field → Run**. The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m east and 0.15 m south. Parcel estimates a median shift of **0.338 m**. Compare the blue outlines with the green canopy.
 
 ![Original plot outlines and the same 12 polygons after Parcel moved them over the canopy.](docs/images/alignment.png)
 
