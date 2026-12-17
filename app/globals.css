@@ -223,7 +223,6 @@ select:focus-visible {
   gap: 8px;
 }
 .map-root .maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale { margin: 0; height: 28px; display: flex; align-items: center; }
-.map-root .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { margin: 0; }
 .map-root .maplibregl-ctrl-attrib.maplibregl-compact-show { max-width: calc(100vw - 24px); }
 main:has(.maplibregl-compact-show) .map-legend { visibility: hidden; }
 @media (min-width: 768px) {
@@ -237,6 +236,7 @@ main:has(.maplibregl-compact-show) .map-legend { visibility: hidden; }
 }
 
 .map-root .maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) {
+  margin: 0;
   width: 28px;
   height: 28px;
   border-radius: 50%;
