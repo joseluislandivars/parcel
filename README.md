@@ -17,7 +17,7 @@ Keep the terminal open while you work. Press **Ctrl+C** to stop.
 
 The first launch needs internet access and can take several minutes. The launcher uses Node.js 24 if installed. Otherwise it downloads and verifies a copy in this folder. Reopen the same launcher to use the saved build.
 
-**Manual setup** requires [Node.js 24](https://nodejs.org/). If you use nvm, run `nvm install` and `nvm use` in the extracted folder first.
+**Manual setup** requires [Node.js 24](https://nodejs.org/). With nvm, run `nvm use 24` before `npm ci` in each new terminal. If needed, run `nvm install 24` first.
 
 ```sh
 npm ci
