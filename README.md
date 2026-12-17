@@ -20,6 +20,13 @@ In the local app, choose **Load sample field → Run**. The [synthetic field](pu
 
 ![Original plot outlines and the same 12 polygons after Parcel moved them over the canopy.](docs/images/alignment.png)
 
+<details>
+<summary>Compare the original and adjusted outlines on the map</summary>
+
+![Parcel sample run with dashed orange outlines before alignment, solid blue outlines after alignment, and a shift summary.](docs/images/sample-run.png)
+
+</details>
+
 ## How Parcel aligns plots
 
 1. **Load the layers.** Choose a zipped shapefile, GeoPackage, or GeoJSON, an RGB or multispectral orthomosaic, and a digital surface model (DSM). Use aligned GeoTIFFs in the same projected coordinate system. Parcel can reproject WGS84 GeoJSON. Check RGB band order and [ground control](https://agrilifelearn.tamu.edu/s/product/unmanned-aircraft-system-uas-manual/01t4x000005G3ZxAAK) first.
