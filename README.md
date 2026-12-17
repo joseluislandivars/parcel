@@ -1,12 +1,12 @@
 # Parcel
 
-Parcel aligns field plot boundaries with a drone orthomosaic. Each polygon moves as a whole, preserving its size and shape. Open the [web app](https://parcel.apps.grok.bot) for a quick check. For large flights or the sample below, use the local version.
+Parcel aligns field plot boundaries with a drone orthomosaic. Each polygon moves as a whole, preserving its size and shape. Run it locally on a desktop or laptop. Processing large images uses your computer’s memory and CPU.
 
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/main.zip) and extract the ZIP to a writable folder.
+[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/main.zip) and extract the ZIP before starting the app.
 
-- **macOS** — Open Terminal and run the command below if you extracted the ZIP in Downloads. If you moved the folder, open Terminal there and run `bash start.sh`.
+- **macOS** — Double-click the ZIP in Finder, then run the command below in Terminal if the folder is in Downloads. If you moved the folder, open Terminal there and run `bash start.sh`.
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 
 ```sh
@@ -25,7 +25,7 @@ npm run build
 npm start
 ```
 
-Open [127.0.0.1:3847](http://127.0.0.1:3847). If this port is busy, use the alternative address printed in the terminal. On later visits, run `npm start`. Both versions process files in your browser using your computer’s CPU and memory. Set **Map style → None** to work without online basemaps.
+Open [127.0.0.1:3847](http://127.0.0.1:3847). If this port is busy, use the alternative address printed in the terminal. On later visits, run `npm start`. Your files stay in your browser. Set **Map style → None** to work without online basemaps.
 
 ## Example output
 
