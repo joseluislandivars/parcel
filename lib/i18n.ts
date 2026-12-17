@@ -25,6 +25,8 @@ export function subscribeLocale(listener: () => void) {
 
 /** English source text to Latin American Spanish. Product names stay as written. */
 export const ES: Record<string, string> = {
+  "Developed by": "Desarrollado por",
+  "Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research.": "Parcel es un proyecto personal y no está afiliado ni respaldado por Texas A&M AgriLife Research.",
   "Clear": "Limpiar",
   "Use a positive resolution and nonnegative parameters.": "Usa una resolución positiva y parámetros mayores o iguales a cero.",
   "Running locally": "Ejecución local",
@@ -189,6 +191,8 @@ export const ES: Record<string, string> = {
 };
 
 export const PT: Record<string, string> = {
+  "Developed by": "Desenvolvido por",
+  "Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research.": "Parcel é um projeto pessoal e não é afiliado nem endossado pela Texas A&M AgriLife Research.",
   "Clear": "Limpar",
   "Use a positive resolution and nonnegative parameters.": "Use uma resolução positiva e parâmetros maiores ou iguais a zero.",
   "Auto": "Auto",
