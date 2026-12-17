@@ -291,7 +291,7 @@ export function ParcelApp() {
     const { plots, crs } = result.boundary;
     if (kind === "geojson") saveText("plots_recentered.geojson", geojsonText(plots, result.shifts, crs));
     if (kind === "csv") saveText("plots_recentered.csv", csvText(result.shifts, plots));
-    if (kind === "summary") saveText("parcel_summary.txt", summaryText(result.shifts, result.method));
+    if (kind === "summary") saveText("parcel_summary.txt", summaryText(result.shifts, result.method, t));
     if (kind === "shp") saveBlob("plots_recentered.zip", await shapefileZip(plots, result.shifts, crs));
     if (kind === "gpkg") saveBlob("plots_recentered.gpkg", await geopackageBlob(plots, result.shifts, crs));
   }

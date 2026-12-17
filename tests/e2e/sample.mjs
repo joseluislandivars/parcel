@@ -9,7 +9,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("https://**", (route) => route.abort());
-  await page.goto("http://127.0.0.1:3847");
+  await page.goto(process.env.PARCEL_BASE_URL ?? "http://127.0.0.1:3847");
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.getByText("Running locally").waitFor();
   for (const lang of ["pt", "es", "en"]) {
@@ -43,6 +43,11 @@ try {
       assert.ok(column("dx").every((x) => Math.abs(x - 0.30) < 0.05));
       assert.ok(column("dy").every((y) => Math.abs(y + 0.15) < 0.05));
     }
+  }
+  for (const [lang, label, expected] of [["es", "Resumen", "Desplazamiento mediano"], ["pt", "Resumo", "Deslocamento mediano"], ["en", "Summary", "Median shift"]]) {
+    await page.locator(".brand-bar button").filter({ hasText: lang }).click();
+    const [file] = await Promise.all([page.waitForEvent("download"), button(label).click()]);
+    assert.ok((await readFile(await file.path(), "utf8")).includes(expected));
   }
   await page.locator(".field input").first().fill("0.1");
   assert.equal(await button("CSV").count(), 0);

@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 3847",
     "build": "next build",
-    "start": "next start -H 127.0.0.1 -p 3847",
+    "start": "node scripts/start.mjs",
     "lint": "eslint",
     "test": "vitest run",
     "test:sample": "node tests/e2e/sample.mjs",
@@ -44,10 +44,10 @@
     "@types/sql.js": "^1.4.9",
     "eslint": "^9.36.0",
     "eslint-config-next": "16.4.6",
-    "happy-dom": "^20.0.2",
+    "happy-dom": "^21.0.4",
     "playwright": "^1.65.2",
     "tailwindcss": "4.3.3",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }

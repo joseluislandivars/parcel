@@ -55,16 +55,15 @@ export function csvText(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) 
   return [names.map(csv).join(","), ...rows.map((row) => names.map((name) => csv(row[name])).join(","))].join("\n");
 }
 
-export function summaryText(shifts: PlotShift[], method: ChmMethod) {
+export function summaryText(shifts: PlotShift[], method: ChmMethod, t: (label: string) => string = label => label) {
   const stats = summaryStats(shifts);
   const lines = [
-    `chm: ${method === "chm" ? "Provided CHM" : method === "dtm" ? "DSM - DTM, phase correlation and a plane" : "DSM - rolling 5th percentile"}`,
-    `plots: ${stats.plots}`,
-    `median_shift_m: ${fmt(stats.median)}`,
-    `p95_shift_m: ${fmt(stats.p95)}`,
-    `max_shift_m: ${fmt(stats.max)}`,
-    "flags:",
-    ...Object.entries(stats.flags).map(([flag, count]) => `  ${flag}: ${count}`),
+    t(method === "chm" ? "Provided CHM" : method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile"),
+    t("Plots") + ": " + stats.plots,
+    t("Median shift {m} m").replace("{m}", fmt(stats.median)),
+    t("95th {p} m").replace("{p}", fmt(stats.p95)),
+    t("Max {m} m").replace("{m}", fmt(stats.max)),
+    ...Object.entries(stats.flags).map(([flag, count]) => flag.split(";").map(t).join(", ") + ": " + count),
   ];
   return lines.join("\n");
 }

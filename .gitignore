@@ -18,3 +18,4 @@ __pycache__/
 *.pyc
 public/maplibre-gl-worker.mjs
 public/sql-wasm.wasm
+.local-node/
