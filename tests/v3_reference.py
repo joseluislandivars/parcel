@@ -362,7 +362,7 @@ def synthetic(path: Path):
     g = np.where(plant, 140, 110).astype(np.float32)
     b = np.where(plant, 45, 70).astype(np.float32)
     params = dict(search=1.5, ring=0.3, expand=0.6, edgeWin=0.4, widthTol=0.25, minContrast=1.5, clampU=0.5, clampV=0.3, nbTol=0.15)
-    # rasterio is optional; the reference above imports it. Fall back is not used if installed.
+    # This numerical comparison uses rasterio to match the reference rasterization.
     try:
         import rasterio  # noqa: F401
     except ImportError:
