@@ -1,9 +1,43 @@
-import { getDecoder, type GeoTIFFImage } from "geotiff";
+import { getDecoder, type GeoTIFF, type GeoTIFFImage } from "geotiff";
 
 type Window = { col: number; row: number; width: number; height: number };
 type Frame = (planes: Float32Array[], percent: number) => void;
 const MAX_PIXELS = 4_000_000;
 const MAX_READ = 8 * 1024 * 1024;
+export const PREVIEW_MAX_SIDE = 1536;
+const MAX_PARTIAL_FRAMES = 3;
+
+export function previewOutputSize(width: number, height: number) {
+  const factor = Math.max(1, width / PREVIEW_MAX_SIDE, height / PREVIEW_MAX_SIDE);
+  return { width: Math.max(1, Math.ceil(width / factor)), height: Math.max(1, Math.ceil(height / factor)) };
+}
+
+export function mapPreviewSamples(samples: number[], sampleCount: number) {
+  return samples.filter((sample) => sample >= 0 && sample < sampleCount);
+}
+
+function previewCanRead(image: GeoTIFFImage, bands: number[]) {
+  const count = image.getSamplesPerPixel();
+  return bands.every((band) => band >= 0 && band < count);
+}
+
+// Prefer the smallest overview that still covers the preview. Band-count
+// mismatches are allowed; requested color bands are mapped onto that IFD.
+export async function choosePreviewImage(tiff: GeoTIFF, targetWidth: number, targetHeight: number, bands: number[]) {
+  const base = await tiff.getImage();
+  let image = base;
+  let fallback = base;
+  const count = await tiff.getImageCount();
+  for (let i = 1; i < count; i++) {
+    const candidate = await tiff.getImage(i);
+    if (!previewCanRead(candidate, bands) || candidate.getWidth() >= base.getWidth()) continue;
+    if (candidate.getWidth() >= targetWidth && candidate.getHeight() >= targetHeight && candidate.getWidth() < image.getWidth()) {
+      image = candidate;
+    }
+    if (fallback === base || candidate.getWidth() > fallback.getWidth()) fallback = candidate;
+  }
+  return image === base ? fallback : image;
+}
 
 // Preview only. Sample globally at pixel centers, so a tile boundary never
 // shifts the image. Unread pixels remain NaN (transparent on the map).
@@ -13,7 +47,11 @@ export async function readPreview(image: GeoTIFFImage, win: Window, samples: num
   const xs = sampleAxis(win.col, win.width, width);
   const ys = sampleAxis(win.row, win.height, height);
   let filled = 0;
-  let nextFrame = 0;
+  let partialFrames = 0;
+  function covers(box: Window) {
+    return lowerBound(xs, box.col + box.width) > lowerBound(xs, box.col)
+      && lowerBound(ys, box.row + box.height) > lowerBound(ys, box.row);
+  }
   function paint(box: Window, read: (pixel: number, band: number) => number) {
     const left = lowerBound(xs, box.col), right = lowerBound(xs, box.col + box.width);
     const top = lowerBound(ys, box.row), bottom = lowerBound(ys, box.row + box.height);
@@ -27,14 +65,15 @@ export async function readPreview(image: GeoTIFFImage, win: Window, samples: num
     filled += (right - left) * (bottom - top);
   }
   function publish() {
-    if (!frame || !filled || filled >= width * height || performance.now() < nextFrame) return;
+    if (!frame || !filled || filled >= width * height || partialFrames >= MAX_PARTIAL_FRAMES) return;
+    if (partialFrames > 0 && filled < Math.ceil(partialFrames * width * height / MAX_PARTIAL_FRAMES)) return;
     frame(planes, Math.floor(100 * filled / (width * height)));
-    nextFrame = performance.now() + 1500;
+    partialFrames++;
   }
 
   const large = win.width * win.height > MAX_PIXELS;
   if (large && !win.col && !win.row && win.width === image.getWidth() && win.height === image.getHeight()
-    && await readByteTiles(image, samples, paint, publish)) return planes;
+    && await readByteTiles(image, samples, covers, paint, publish)) return planes;
 
   // Generic path for strips, multispectral data, unusual codecs and cropped windows.
   // Align boundaries to TIFF blocks where possible without exceeding the budget.
@@ -48,6 +87,7 @@ export async function readPreview(image: GeoTIFFImage, win: Window, samples: num
       const endX = Math.min((Math.floor(col / stepX) + 1) * stepX, win.col + win.width);
       const endY = Math.min((Math.floor(row / stepY) + 1) * stepY, win.row + win.height);
       const box = { col, row, width: endX - col, height: endY - row };
+      if (!covers(box)) continue;
       const raw = await image.readRasters({
         window: [col, row, endX, endY], width: box.width, height: box.height, samples, interleave: false,
       });
@@ -85,6 +125,7 @@ function* centered(start: number, size: number, step: number) {
 // compressed ranges (especially important on network drives), decoding one
 // tile at a time. Never cache the full raster or use this path for analysis.
 async function readByteTiles(image: GeoTIFFImage, samples: number[],
+  covers: (box: Window) => boolean,
   paint: (box: Window, read: (pixel: number, band: number) => number) => void, publish: () => void) {
   if (!image.isTiled || image.planarConfiguration !== 1) return false;
   const dir = image.fileDirectory, compression = dir.getValue("Compression") ?? 1;
@@ -101,7 +142,8 @@ async function readByteTiles(image: GeoTIFFImage, samples: number[],
     JPEGTables: compression === 7 ? await dir.loadValue("JPEGTables") : undefined };
   const decoder = await getDecoder(compression, parameters);
   const lzw = compression === 5 ? lzwReader(tw * th * stride) : null;
-  const tiles = Array.from(offsets, (offset, id) => ({ offset: Number(offset), length: Number(sizes[id]), id }));
+  const tiles = Array.from(offsets, (offset, id) => ({ offset: Number(offset), length: Number(sizes[id]), id }))
+    .filter(({ id }) => covers({ col: id % cols * tw, row: Math.floor(id / cols) * th, width: tw, height: th }));
   if (tiles.some(t => !Number.isSafeInteger(t.offset) || t.offset < 0 || t.length > MAX_READ)) return false;
   tiles.sort((a, b) => a.offset - b.offset);
   const batches = [];

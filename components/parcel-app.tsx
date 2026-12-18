@@ -12,6 +12,7 @@ import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
 import { Button } from "@/components/ui/button";
 import { describeBands, type BandRoles, type OrthoBands } from "@/lib/bands";
 import { assertBoundaryFiles, parseBoundary, reprojectGeoJson } from "@/lib/boundary";
+import { beginRunExclusive, haltPreviewWorker } from "@/lib/preview-control";
 import { readRasterInfo, type RasterInfo } from "@/lib/raster";
 import { suggestedParameters } from "@/lib/suggestions";
 import { PARAMETER_HELP } from "@/lib/parameter-help";
@@ -49,8 +50,8 @@ export function ParcelApp() {
   const [dtmFile, setDtmFile] = useState<File | null>(null);
   const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
   const [rasterInfo, setRasterInfo] = useState<RasterInfo | null>(null);
-  const [previewPercent, setPreviewPercent] = useState<number | null>(null);
   const [inputImage, setInputImage] = useState<MapImage | null>(null);
+  const [previewNonce, setPreviewNonce] = useState(0);
   const [showOriginal, setShowOriginal] = useState(true);
   const [showShifted, setShowShifted] = useState(true);
   const [edited, setEdited] = useState<Set<keyof Params>>(new Set());
@@ -64,6 +65,10 @@ export function ParcelApp() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const workerRef = useRef<Worker | null>(null);
+  const previewWorkerRef = useRef<Worker | null>(null);
+  const previewDoneRef = useRef(true);
+  const previewSessionRef = useRef(0);
+  const previewStatusRef = useRef<{ set: (percent: number | null) => void } | null>(null);
   const mapMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!mapMenuOpen) return;
@@ -74,11 +79,22 @@ export function ParcelApp() {
 
   useEffect(() => () => workerRef.current?.terminate(), []);
 
+  function stopPreview() {
+    previewSessionRef.current += 1;
+    haltPreviewWorker(previewWorkerRef.current);
+    previewWorkerRef.current = null;
+  }
+
+  function resumePreviewIfNeeded() {
+    if (!previewDoneRef.current && rgbFile) setPreviewNonce((n) => n + 1);
+  }
+
   function stopRun() {
     workerRef.current?.terminate();
     workerRef.current = null;
     setRunning(false);
     setProgress(null);
+    resumePreviewIfNeeded();
   }
 
   function clearAll() {
@@ -86,7 +102,7 @@ export function ParcelApp() {
     setParsed(null);
     setRgbFile(null);
     setInputImage(null);
-    setPreviewPercent(null);
+    previewStatusRef.current?.set(null);
     setBandInfo(null);
     setRasterInfo(null);
     setDsmFile(null);
@@ -161,7 +177,8 @@ export function ParcelApp() {
     setResult(null);
     setRgbFile(file);
     setInputImage(null);
-    setPreviewPercent(null);
+    previewStatusRef.current?.set(null);
+    previewDoneRef.current = true;
     setBandInfo(null);
     setRasterInfo(null);
     if (!file) return;
@@ -208,17 +225,30 @@ export function ParcelApp() {
   }, [result]);
 
   useEffect(() => {
+    if (!inputImage?.url.startsWith("blob:")) return;
+    const url = inputImage.url;
+    return () => { requestAnimationFrame(() => URL.revokeObjectURL(url)); };
+  }, [inputImage]);
+
+  useEffect(() => {
     if (!rgbFile || !rasterInfo?.crs.proj4 || !bandInfo) return;
     const roles = bandInfo.kind === "multi" ? bandPick : { red: 0, green: 1, blue: 2 };
     if ([roles.red, roles.green, roles.blue].some((n) => n < 0)) return;
     let worker: Worker | undefined;
     let current = true;
+    const session = previewSessionRef.current + 1;
+    previewSessionRef.current = session;
+    previewDoneRef.current = false;
+    const canvas = document.createElement("canvas");
+    let frame = 0;
     function fail() {
-      if (current) {
-        setPreviewPercent(-1);
+      if (current && previewSessionRef.current === session) {
+        previewStatusRef.current?.set(-1);
         setInputImage(null);
+        previewDoneRef.current = true;
       }
       worker?.terminate();
+      if (previewWorkerRef.current === worker) previewWorkerRef.current = null;
     }
     try {
       const crs = rasterInfo.crs.proj4;
@@ -229,27 +259,41 @@ export function ParcelApp() {
       ];
       if (!coordinates.flat().every(Number.isFinite)) throw new Error("Invalid bounds");
       worker = new Worker(new URL("../workers/preview.worker.ts", import.meta.url));
+      previewWorkerRef.current = worker;
       worker.onmessage = ({ data }: MessageEvent<{ width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer>; percent: number } | null>) => {
-        if (!current) return;
+        if (!current || previewSessionRef.current !== session) return;
         if (!data) return fail();
         try {
-          const canvas = document.createElement("canvas");
           canvas.width = data.width;
           canvas.height = data.height;
           const ctx = canvas.getContext("2d");
           if (!ctx) return fail();
           ctx.putImageData(new ImageData(data.rgba, data.width, data.height), 0, 0);
-          setInputImage({ url: canvas.toDataURL("image/png"), coordinates });
-          setPreviewPercent(data.percent === 100 ? null : data.percent);
-          if (data.percent === 100) worker?.terminate();
+          const ticket = ++frame;
+          const percent = data.percent;
+          canvas.toBlob((blob) => {
+            if (!current || previewSessionRef.current !== session || ticket !== frame) return;
+            if (!blob) return fail();
+            setInputImage({ url: URL.createObjectURL(blob), coordinates });
+            previewStatusRef.current?.set(percent === 100 ? null : percent);
+            if (percent === 100) {
+              previewDoneRef.current = true;
+              worker?.terminate();
+              if (previewWorkerRef.current === worker) previewWorkerRef.current = null;
+            }
+          }, "image/png");
         } catch { fail(); }
       };
       worker.onerror = worker.onmessageerror = fail;
-      queueMicrotask(() => { if (current) setPreviewPercent(0); });
+      queueMicrotask(() => { if (current && previewSessionRef.current === session) previewStatusRef.current?.set(0); });
       worker.postMessage({ file: rgbFile, bands: [roles.red, roles.green, roles.blue], multi: bandInfo.kind === "multi" });
     } catch { queueMicrotask(fail); }
-    return () => { current = false; worker?.terminate(); };
-  }, [rgbFile, rasterInfo, bandInfo, bandPick]);
+    return () => {
+      current = false;
+      worker?.terminate();
+      if (previewWorkerRef.current === worker) previewWorkerRef.current = null;
+    };
+  }, [rgbFile, rasterInfo, bandInfo, bandPick, previewNonce]);
   const image = useMemo(() => inputImage ?? previewImage(result), [inputImage, result]);
 
   async function run() {
@@ -261,13 +305,18 @@ export function ParcelApp() {
       toast.error(t("Use a positive resolution and nonnegative parameters."));
       return;
     }
+    previewStatusRef.current?.set(null);
     workerRef.current?.terminate();
     let worker: Worker;
     try {
-      worker = new Worker(new URL("../workers/recenter.worker.ts", import.meta.url));
+      worker = beginRunExclusive(previewWorkerRef.current, () => {
+        stopPreview();
+        return new Worker(new URL("../workers/recenter.worker.ts", import.meta.url));
+      });
     } catch (error) {
       console.error(error);
       toast.error(t(error instanceof Error ? error.message : "The run failed."));
+      resumePreviewIfNeeded();
       return;
     }
     workerRef.current = worker;
@@ -353,17 +402,7 @@ export function ParcelApp() {
             </div> : null}
           </div>
         </div>
-        {previewPercent !== null && (
-          <div role="status" className="glass flex items-center gap-2 self-start rounded-full px-3 py-1.5 text-xs">
-            {previewPercent < 0 ? t("Mosaic preview unavailable. Check the file and its coordinates.") : <>
-              {t("Mosaic preview")}
-              <div className="h-1 w-16 overflow-hidden rounded-full bg-black/10">
-                <div className="h-full bg-blue" style={{ width: previewPercent + "%" }} />
-              </div>
-              <span className="tabular-nums">{previewPercent}%</span>
-            </>}
-          </div>
-        )}
+        <PreviewStatus statusRef={previewStatusRef} />
       </div>
       <div className="sheet-frame">
         <section className="results-sheet glass flex flex-col rounded-3xl">
@@ -381,7 +420,7 @@ export function ParcelApp() {
           <div className="flex flex-col gap-1 px-4 py-2">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
             <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
-            {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={(bands) => { setPreviewPercent(null); setInputImage(null); setBandPick(bands); }} t={t} /> : null}
+            {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={(bands) => { previewStatusRef.current?.set(null); setInputImage(null); setBandPick(bands); }} t={t} /> : null}
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
             <FileSlot label={t("CHM, optional")} hint="GeoTIFF" file={chmFile} accept=".tif,.tiff" onFile={setChmFile} />
             <FileSlot label={t("DTM, optional")} hint="GeoTIFF" file={dtmFile} accept=".tif,.tiff" onFile={setDtmFile} />
@@ -506,6 +545,27 @@ export function ParcelApp() {
         <span className="h-0.5 w-6 bg-blue" />
       </div>
     </main>
+  );
+}
+
+function PreviewStatus({ statusRef }: { statusRef: { current: { set: (percent: number | null) => void } | null } }) {
+  const t = useT();
+  const [percent, setPercent] = useState<number | null>(null);
+  useEffect(() => {
+    statusRef.current = { set: setPercent };
+    return () => { statusRef.current = null; };
+  }, [statusRef]);
+  if (percent === null) return null;
+  return (
+    <div role="status" className="glass flex items-center gap-2 self-start rounded-full px-3 py-1.5 text-xs">
+      {percent < 0 ? t("Mosaic preview unavailable. Check the file and its coordinates.") : <>
+        {t("Mosaic preview")}
+        <div className="h-1 w-16 overflow-hidden rounded-full bg-black/10">
+          <div className="h-full bg-blue" style={{ width: percent + "%" }} />
+        </div>
+        <span className="tabular-nums">{percent}%</span>
+      </>}
+    </div>
   );
 }
 

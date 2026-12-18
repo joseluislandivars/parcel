@@ -1,7 +1,10 @@
+import { deflateSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { fromArrayBuffer, type GeoTIFFImage } from "geotiff";
 import { expect, it, vi } from "vitest";
-import { lzwReader, readPreview } from "@/lib/preview";
+import { choosePreviewImage, lzwReader, mapPreviewSamples, previewOutputSize, readPreview } from "@/lib/preview";
+import { beginRunExclusive, haltPreviewWorker } from "@/lib/preview-control";
+import { rgbaTile, TILE, writeGeotiff } from "@/tests/tiff-fixture";
 
 // Synthetic 2561 x 2563 RGBA, no overviews, 256px tiles with partial right
 // and bottom edges. Red encodes tile column, green encodes tile row.
@@ -20,6 +23,7 @@ it.each(["lzw", "jpeg"])("progressively samples a tiled %s mosaic without changi
     expect(partial[0].some(Number.isFinite)).toBe(true);
   });
   expect(progress.length).toBeGreaterThan(0);
+  expect(progress.length).toBeLessThanOrEqual(3);
   expect(progress.every((v, i) => v >= (progress[i - 1] ?? 0) && v < 100)).toBe(true);
   expect(fetch.mock.calls.length).toBeLessThan(20);
   expect(planes[0].every(Number.isFinite)).toBe(true);
@@ -50,4 +54,50 @@ it("rejects truncated LZW instead of recycling pixels from the preceding tile", 
   const decode = lzwReader(1);
   expect(decode(Uint8Array.of(0x80, 0x10, 0x40))[0]).toBe(65);
   expect(() => decode(Uint8Array.of(0x80))).toThrow(/incomplete/i);
+});
+
+function rgbTile(value: number) {
+  const raw = Buffer.alloc(TILE * TILE * 3, value);
+  return deflateSync(raw);
+}
+
+it("reads a covering overview even when its sample count differs from the base image", async () => {
+  const originX = 500000, originY = 3300000, res = 0.05;
+  const tiffBytes = writeGeotiff([
+    {
+      width: 3200, height: 3200, res, originX, originY, epsg: 32615,
+      samples: 4, photometric: 2, extraSamples: [2],
+      tiles: rgbaTile(() => [10, 10, 10, 255]),
+    },
+    {
+      width: 1600, height: 1600, res, originX, originY, epsg: 32615,
+      samples: 3, photometric: 2, omitGeoTags: true,
+      tiles: rgbTile(200),
+    },
+  ]);
+  const tiff = await fromArrayBuffer(Uint8Array.from(tiffBytes).buffer);
+  expect(await tiff.getImageCount()).toBe(2);
+  const base = await tiff.getImage(0);
+  const { width, height } = previewOutputSize(base.getWidth(), base.getHeight());
+  const image = await choosePreviewImage(tiff, width, height, [0, 1, 2]);
+  expect(image.getWidth()).toBe(1600);
+  expect(image.getSamplesPerPixel()).toBe(3);
+  const samples = mapPreviewSamples([0, 1, 2, 3], image.getSamplesPerPixel());
+  expect(samples).toEqual([0, 1, 2]);
+  const baseRead = vi.spyOn(base, "readRasters");
+  const overviewRead = vi.spyOn(image, "readRasters");
+  const planes = await readPreview(image, { col: 0, row: 0, width: image.getWidth(), height: image.getHeight() }, samples, width, height);
+  expect(overviewRead.mock.calls.length).toBeGreaterThan(0);
+  expect(baseRead).not.toHaveBeenCalled();
+  expect(planes[0].every((value) => value === 200)).toBe(true);
+  expect(image.getWidth() * image.getHeight()).toBeLessThan(base.getWidth() * base.getHeight());
+});
+
+it("stops the preview worker before a run starts", () => {
+  const preview = { terminate: vi.fn() };
+  const order: string[] = [];
+  beginRunExclusive(preview, () => { order.push("run"); });
+  expect(preview.terminate).toHaveBeenCalledOnce();
+  expect(order).toEqual(["run"]);
+  haltPreviewWorker(null);
 });

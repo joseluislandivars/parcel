@@ -114,12 +114,21 @@ export function MapCanvas({
     if (!map || !map.getSource("original")) return;
     (map.getSource("original") as GeoJSONSource).setData(original ?? empty());
     (map.getSource("shifted") as GeoJSONSource).setData(shifted ?? empty());
-    syncImage(map, image, rasterSettings.current);
-    const bounds = boundsOf(shifted ?? original) ?? imageBounds(image);
+    const bounds = boundsOf(shifted ?? original) ?? imageBounds(dataRef.current.image);
     const key = JSON.stringify(bounds);
     if (bounds && fitted.current !== key) map.fitBounds(bounds, { padding: fieldPadding(), duration: 400, maxZoom: 21 });
     fitted.current = key;
-  }, [original, shifted, image]);
+  }, [original, shifted]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.getSource("original")) return;
+    syncImage(map, image, rasterSettings.current);
+    const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(image);
+    const key = JSON.stringify(bounds);
+    if (bounds && fitted.current !== key) map.fitBounds(bounds, { padding: fieldPadding(), duration: 400, maxZoom: 21 });
+    fitted.current = key;
+  }, [image]);
 
   useEffect(() => {
     const map = mapRef.current;
