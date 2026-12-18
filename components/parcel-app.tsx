@@ -5,7 +5,7 @@ import proj4 from "proj4";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast, Toaster } from "sonner";
-import { LocalRun, sampleFile } from "@/components/local-run";
+import { LocalRun } from "@/components/local-run";
 import { LanguageToggle, useDocumentLanguage, useT } from "@/components/locale";
 import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
@@ -112,31 +112,6 @@ export function ParcelApp() {
     setResult(null);
     setShowOriginal(true);
     setShowShifted(true);
-  }
-
-  async function loadSample() {
-    setLoading(true);
-    try {
-      const [plots, mosaic, heights] = await Promise.all([
-        sampleFile("plots.geojson"), sampleFile("mosaic.tif"), sampleFile("surface.tif"),
-      ]);
-      setBasemap("none");
-      const raster = await readRasterInfo(mosaic);
-      const boundary = await parseBoundary(plots.name, await plots.arrayBuffer());
-      const bands = await describeBands(mosaic);
-      setBoundaryFile(plots);
-      setParsed(reprojectGeoJson(boundary, raster.crs));
-      setRgbFile(mosaic);
-      setRasterInfo(raster);
-      setBandInfo(bands);
-      setDsmFile(heights);
-      setEdited(new Set());
-      setParams(DEFAULT_PARAMS);
-    } catch {
-      toast.error(t("Could not load the sample."));
-    } finally {
-      setLoading(false);
-    }
   }
 
   async function chooseBoundary(file: File | null) {
@@ -411,11 +386,6 @@ export function ParcelApp() {
           </div>
           <LocalRun />
           <fieldset disabled={running || loading} onChangeCapture={() => setResult(null)}>
-            {!boundaryFile && !rgbFile && !dsmFile && !chmFile && !dtmFile ? (
-              <button type="button" className="mx-4 mt-3 text-[13px] font-medium text-blue" onClick={loadSample}>
-                {t("Load sample field")}
-              </button>
-            ) : null}
           <div className="flex flex-col gap-1 px-4 py-2">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
             <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />

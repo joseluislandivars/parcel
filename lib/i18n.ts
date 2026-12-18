@@ -38,8 +38,6 @@ export const ES: Record<string, string> = {
   "Download ZIP": "Descargar ZIP",
   "Extract the ZIP. On macOS, open Terminal in the extracted folder and run bash start.sh. On Windows, double-click Start.cmd. Keep the terminal open and use the address it shows.": "Descomprime el ZIP. En macOS, abre Terminal en la carpeta extraída y ejecuta bash start.sh. En Windows, haz doble clic en Start.cmd. Mantén la terminal abierta y usa la dirección que muestra.",
   "Choose None under Map style to work without online basemaps.": "Elige Ninguno en Estilo del mapa para trabajar sin mapas base en línea.",
-  "Could not load the sample.": "No se pudo cargar el ejemplo.",
-  "Load sample field": "Cargar campo de ejemplo",
   "Cancel": "Cancelar",
   "Replace": "Cambiar",
   "Choose": "Elegir",
@@ -354,8 +352,6 @@ export const PT: Record<string, string> = {
   "Download ZIP": "Baixar ZIP",
   "Extract the ZIP. On macOS, open Terminal in the extracted folder and run bash start.sh. On Windows, double-click Start.cmd. Keep the terminal open and use the address it shows.": "Extraia o ZIP. No macOS, abra o Terminal na pasta extraída e execute bash start.sh. No Windows, clique duas vezes em Start.cmd. Mantenha o terminal aberto e use o endereço indicado.",
   "Choose None under Map style to work without online basemaps.": "Escolha Nenhum em Estilo do mapa para trabalhar sem mapas base on-line.",
-  "Could not load the sample.": "Não foi possível carregar o exemplo.",
-  "Load sample field": "Carregar campo de exemplo",
   "Cancel": "Cancelar",
   "Replace": "Substituir",
   "Choose": "Escolher"

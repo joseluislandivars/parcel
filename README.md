@@ -23,7 +23,7 @@ Large mosaics without built-in previews appear in sections as they load. The map
 
 ## Example output
 
-In the local app, choose **Load sample field → Run**. The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m east and 0.15 m south. Parcel estimates a median shift of **0.338 m**. Compare the blue outlines with the green canopy.
+The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m east and 0.15 m south. Parcel estimates a median shift of **0.338 m**. Compare the blue outlines with the green canopy.
 
 ![Original plot outlines and the same 12 polygons after Parcel moved them over the canopy.](docs/images/alignment.png)
 

@@ -12,6 +12,7 @@ try {
   await page.goto(process.env.PARCEL_BASE_URL ?? "http://127.0.0.1:3847");
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.getByText("Running locally").waitFor();
+  assert.equal(await button("Load sample field").count(), 0);
   for (const lang of ["pt", "es", "en"]) {
     await page.locator(".brand-bar button").filter({ hasText: lang }).click();
     await page.waitForFunction((id) => document.documentElement.lang === id, lang);
@@ -29,8 +30,13 @@ try {
   await toggle.click();
   assert.equal(await credits.evaluate(el => el.open), true);
   await toggle.click();
-  await button("Load sample field").click();
+  await page.getByLabel("Boundary", { exact: true }).setInputFiles("public/sample/plots.geojson");
+  await page.getByLabel("Orthomosaic", { exact: true }).setInputFiles("public/sample/mosaic.tif");
+  await page.getByLabel("DSM", { exact: true }).setInputFiles("public/sample/surface.tif");
+  await page.getByText("plots.geojson", { exact: true }).waitFor();
   await page.getByText("mosaic.tif", { exact: true }).waitFor();
+  await page.getByText("surface.tif", { exact: true }).waitFor();
+  await page.waitForFunction(() => !document.querySelector("fieldset")?.disabled);
   const run = button("Run");
   await run.click();
   await button("Cancel").click();
@@ -65,7 +71,8 @@ try {
   await page.locator(".field input").first().fill("0.1");
   assert.equal(await button("CSV").count(), 0);
   await button("Clear").click();
-  await button("Load sample field").waitFor();
+  await page.getByText("mosaic.tif", { exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await button("Load sample field").count(), 0);
   for (const width of [820, 375]) {
     await page.setViewportSize({ width, height: 760 });
     const sheet = await page.locator(".results-sheet").boundingBox();
