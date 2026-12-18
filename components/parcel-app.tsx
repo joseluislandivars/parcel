@@ -499,17 +499,6 @@ export function ParcelApp() {
                 <Button size="sm" onClick={() => void download("csv")}>{t("CSV")}</Button>
                 <Button size="sm" onClick={() => void download("summary")}>{t("Summary")}</Button>
               </div>
-              <h2 className="mb-1 mt-4 text-sm font-medium">{t("Plots")}</h2>
-              <ul className="max-h-40 overflow-auto text-sm">
-                {result.shifts.slice(0, 40).map((shift) => (
-                  <li key={shift.id} className="flex justify-between gap-3 border-t border-black/5 py-1">
-                    <span>{shift.id}</span>
-                    <span className={cn("text-muted", shift.flag !== "ok" && "text-[#b45309]")}>
-                      {shift.shiftM.toFixed(2)} m · {shift.flag.split(";").filter(Boolean).map((part) => t(part)).join("; ")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
               </details>
             </div>
           ) : null}
