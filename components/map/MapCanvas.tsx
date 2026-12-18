@@ -1,6 +1,6 @@
 "use client";
 
-import { GeoJSONSource, Map, setWorkerUrl } from "maplibre-gl";
+import { GeoJSONSource, type ImageSource, Map, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/locale";
 import { BASEMAPS, type BasemapId } from "@/components/map/basemaps";
@@ -49,6 +49,7 @@ export function MapCanvas({
   const [fallback, setFallback] = useState(false);
   const [fallbackZoom, setFallbackZoom] = useState(0);
   const mapRef = useRef<Map | null>(null);
+  const fitted = useRef<string>("");
   const dataRef = useRef({ original, shifted, image, showOriginal, showShifted });
   useEffect(() => { dataRef.current = { original, shifted, image, showOriginal, showShifted }; }, [original, shifted, image, showOriginal, showShifted]);
   const appliedBasemap = useRef(basemap);
@@ -115,7 +116,9 @@ export function MapCanvas({
     (map.getSource("shifted") as GeoJSONSource).setData(shifted ?? empty());
     syncImage(map, image, rasterSettings.current);
     const bounds = boundsOf(shifted ?? original) ?? imageBounds(image);
-    if (bounds) map.fitBounds(bounds, { padding: fieldPadding(), duration: 400, maxZoom: 21 });
+    const key = JSON.stringify(bounds);
+    if (bounds && fitted.current !== key) map.fitBounds(bounds, { padding: fieldPadding(), duration: 400, maxZoom: 21 });
+    fitted.current = key;
   }, [original, shifted, image]);
 
   useEffect(() => {
@@ -196,6 +199,12 @@ function applyData(
 }
 
 function syncImage(map: Map, image: MapImage | null, settings: { opacity: number; visibility: "visible" | "none" }) {
+  const current = map.getSource<ImageSource>("ortho");
+  if (image && current) {
+    const spec = current.serialize();
+    if (spec.type !== "image" || spec.url !== image.url || JSON.stringify(spec.coordinates) !== JSON.stringify(image.coordinates)) current.updateImage(image);
+    return;
+  }
   if (map.getLayer("ortho")) {
     const opacity = map.getPaintProperty("ortho", "raster-opacity");
     const visibility = map.getLayoutProperty("ortho", "visibility");

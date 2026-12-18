@@ -19,6 +19,8 @@ Keep the terminal open. If your browser doesn’t open automatically, use the ad
 
 Your files stay on your computer. Choose **Map style → None** to work without online basemaps.
 
+Large mosaics without built-in previews appear in sections as they load. The map shows preview progress separately from processing. For faster loading, copy files from a network drive to local storage. The preview does not change the source files or the data used for analysis.
+
 ## Example output
 
 In the local app, choose **Load sample field → Run**. The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m east and 0.15 m south. Parcel estimates a median shift of **0.338 m**. Compare the blue outlines with the green canopy.

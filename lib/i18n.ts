@@ -25,6 +25,8 @@ export function subscribeLocale(listener: () => void) {
 
 /** English source text to Latin American Spanish. Product names stay as written. */
 export const ES: Record<string, string> = {
+  "Mosaic preview unavailable. Check the file and its coordinates.": "No se puede mostrar el mosaico. Revisa el archivo y sus coordenadas.",
+  "Mosaic preview": "Vista previa del mosaico",
   "Map credits": "Créditos del mapa",
   "Developed by": "Desarrollado por",
   "Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research.": "Parcel es un proyecto personal y no está afiliado ni respaldado por Texas A&M AgriLife Research.",
@@ -191,6 +193,8 @@ export const ES: Record<string, string> = {
 };
 
 export const PT: Record<string, string> = {
+  "Mosaic preview unavailable. Check the file and its coordinates.": "Prévia do mosaico indisponível. Confira o arquivo e as coordenadas.",
+  "Mosaic preview": "Prévia do mosaico",
   "Map credits": "Créditos do mapa",
   "Developed by": "Desenvolvido por",
   "Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research.": "Parcel é um projeto pessoal e não é afiliado nem endossado pela Texas A&M AgriLife Research.",
