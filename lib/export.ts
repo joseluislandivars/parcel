@@ -3,8 +3,7 @@ import JSZip from "jszip";
 import { loadSql } from "@/lib/boundary";
 import { translatePlot } from "@/lib/geometry";
 import type { Crs } from "@/lib/crs";
-import { summaryStats } from "@/lib/recenter";
-import type { ChmMethod, Plot, PlotShift } from "@/lib/types";
+import type { Plot, PlotShift } from "@/lib/types";
 
 export function shiftedPlots(plots: Plot[], shifts: PlotShift[]) {
   const byId = new Map(shifts.map((shift) => [shift.id, shift]));
@@ -55,25 +54,21 @@ export function csvText(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) 
   return [names.map(csv).join(","), ...rows.map((row) => names.map((name) => csv(row[name])).join(","))].join("\n");
 }
 
-export function summaryText(shifts: PlotShift[], method: ChmMethod, t: (label: string) => string = label => label) {
-  const stats = summaryStats(shifts);
-  const lines = [
-    t(method === "chm" ? "Provided CHM" : method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile"),
-    t("Plots") + ": " + stats.plots,
-    t("Median shift {m} m").replace("{m}", fmt(stats.median)),
-    t("95th {p} m").replace("{p}", fmt(stats.p95)),
-    t("Max {m} m").replace("{m}", fmt(stats.max)),
-    ...Object.entries(stats.flags).map(([flag, count]) => flag.split(";").map(t).join(", ") + ": " + count),
-  ];
-  return lines.join("\n");
+export async function xlsxBlob(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) => ({ id: shift.id, rings: [] }))) {
+  const { names, rows } = exportRows(plots, shifts);
+  const body = rows.map((row) => names.map((name) => row[name] ?? null));
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", contentTypes());
+  zip.folder("_rels")?.file(".rels", rootRels());
+  const xl = zip.folder("xl");
+  xl?.file("workbook.xml", workbook());
+  xl?.folder("_rels")?.file("workbook.xml.rels", workbookRels());
+  xl?.file("worksheets/sheet1.xml", sheetXml(names, body));
+  return zip.generateAsync({ type: "blob" });
 }
 
 function round(value: number) {
   return Math.round(value * 1000) / 1000;
-}
-
-function fmt(value: number) {
-  return Number.isFinite(value) ? value.toFixed(3) : "";
 }
 
 function csv(cell: unknown) {
@@ -221,6 +216,74 @@ function writeDbf(data: { names: string[]; rows: Record<string, unknown>[] }) {
 
 function concat(parts: Buffer[]) {
   return Buffer.concat(parts);
+}
+
+function sheetXml(header: string[], rows: unknown[][]) {
+  const all = [header, ...rows];
+  const body = all
+    .map((row, rowIndex) => {
+      const cells = row
+        .map((value, column) => cellXml(column, rowIndex + 1, value))
+        .filter(Boolean)
+        .join("");
+      return `<row r="${rowIndex + 1}">${cells}</row>`;
+    })
+    .join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`;
+}
+
+function cellXml(column: number, row: number, value: unknown) {
+  if (value == null || value === "") return "";
+  const ref = `${columnName(column)}${row}`;
+  if (typeof value === "number" && Number.isFinite(value)) return `<c r="${ref}"><v>${value}</v></c>`;
+  return `<c r="${ref}" t="inlineStr"><is><t>${xml(textValue(value))}</t></is></c>`;
+}
+
+function columnName(index: number) {
+  let name = "";
+  let n = index + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    name = String.fromCharCode(65 + rem) + name;
+    n = Math.floor((n - 1) / 26);
+  }
+  return name;
+}
+
+function xml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function contentTypes() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+}
+
+function rootRels() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+}
+
+function workbook() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="Plots" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+}
+
+function workbookRels() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`;
 }
 
 export async function geopackageBlob(plots: Plot[], shifts: PlotShift[], crs: Crs) {

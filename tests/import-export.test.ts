@@ -1,7 +1,8 @@
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { parseBoundary, reprojectGeoJson } from "@/lib/boundary";
 import { crsFromParts } from "@/lib/crs";
-import { csvText, geojsonText, geopackageBlob, shapefileZip } from "@/lib/export";
+import { csvText, geojsonText, geopackageBlob, shapefileZip, xlsxBlob } from "@/lib/export";
 
 const source = { type: "FeatureCollection", crs: { type: "name", properties: { name: "urn:ogc:def:crs:OGC:1.3:CRS84" } }, features: [
   { type: "Feature", properties: { cultivar: "same", fid: 7, note: "hello" }, geometry: { type: "Polygon", coordinates: [[[-93,30],[-92.9999,30],[-92.9999,30.0001],[-93,30]]] } },
@@ -25,6 +26,11 @@ describe("boundary import and export", () => {
     const props = JSON.parse(geojsonText(plots, shifts, crs)).features[0].properties;
     expect(props).toMatchObject({ dx: 91, row: "original", parcel_dx: 0.5, parcel_row: 2 });
     expect(csvText(shifts, plots)).toContain("cultivar,fid,note,dx,row,plot_id,parcel_row,parcel_dx");
+    const xlsx = await JSZip.loadAsync(await (await xlsxBlob(shifts, plots)).arrayBuffer());
+    const sheet = await xlsx.file("xl/worksheets/sheet1.xml")!.async("string");
+    expect(sheet).toContain(">cultivar<");
+    expect(sheet).toContain(">parcel_dx<");
+    expect(sheet).toContain("<v>0.5</v>");
     const gpkg = await geopackageBlob(plots, shifts, crs);
     const g = await parseBoundary("plots.gpkg", await gpkg.arrayBuffer());
     expect(g.plots[0].properties).toMatchObject({ dx: 91, row: "original", parcel_dx: 0.5, parcel_row: 2 });
@@ -40,5 +46,27 @@ describe("boundary import and export", () => {
     const shifts = ["=1+1", "+x", "-x", "@x", "\tx", "safe"].map((id) => ({ id, row: 1, dx: 0, dy: 0, shiftM: 0, flag: "ok" }));
     const lines = csvText(shifts).split("\n").slice(1);
     expect(lines.map((line) => line.split(",")[0])).toEqual(["'=1+1", "'+x", "'-x", "'@x", "'\tx", "safe"]);
+  });
+  it("writes an Excel workbook with the same columns as the CSV", async () => {
+    const shifts = [{ id: "A&B", row: 1, dx: -0.3, dy: -0.145, shiftM: 0.333, flag: "ok" }];
+    const zip = await JSZip.loadAsync(await (await xlsxBlob(shifts)).arrayBuffer());
+    expect(Object.keys(zip.files).sort()).toEqual([
+      "[Content_Types].xml",
+      "_rels/",
+      "_rels/.rels",
+      "xl/",
+      "xl/_rels/",
+      "xl/_rels/workbook.xml.rels",
+      "xl/workbook.xml",
+      "xl/worksheets/",
+      "xl/worksheets/sheet1.xml",
+    ].sort());
+    const sheet = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+    expect(sheet).toContain(">plot_id<");
+    expect(sheet).toContain(">shift_m<");
+    expect(sheet).toContain("A&amp;B");
+    expect(sheet).toContain("<v>-0.3</v>");
+    expect(sheet).toContain("<v>0.333</v>");
+    expect(await zip.file("xl/workbook.xml")!.async("string")).toContain('name="Plots"');
   });
 });

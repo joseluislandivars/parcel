@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast, Toaster } from "sonner";
 import { LocalRun, sampleFile } from "@/components/local-run";
-import { LanguageToggle, useDocumentLanguage, useFill, useT } from "@/components/locale";
+import { LanguageToggle, useDocumentLanguage, useT } from "@/components/locale";
 import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
 import { Button } from "@/components/ui/button";
@@ -18,9 +18,9 @@ import { suggestedParameters } from "@/lib/suggestions";
 import { PARAMETER_HELP } from "@/lib/parameter-help";
 import { cn } from "@/lib/cn";
 import { sameCrs, type Crs } from "@/lib/crs";
-import { csvText, geopackageBlob, geojsonText, shapefileZip, summaryText } from "@/lib/export";
+import { csvText, geopackageBlob, geojsonText, shapefileZip, xlsxBlob } from "@/lib/export";
 import type { RunResult } from "@/lib/pipeline";
-import { DEFAULT_PARAMS, type Params, type Plot, type WarningCode } from "@/lib/types";
+import { DEFAULT_PARAMS, type Params, type Plot } from "@/lib/types";
 
 const MANUAL = "https://agrilifelearn.tamu.edu/s/product/unmanned-aircraft-system-uas-manual/01t4x000005G3ZxAAK";
 
@@ -39,7 +39,6 @@ const PARAM_FIELDS: { key: keyof Params; label: string; step: string }[] = [
 
 export function ParcelApp() {
   const t = useT();
-  const fillText = useFill();
   useDocumentLanguage();
   const [boundaryFile, setBoundaryFile] = useState<File | null>(null);
   const [rgbFile, setRgbFile] = useState<File | null>(null);
@@ -364,12 +363,12 @@ export function ParcelApp() {
     }
   }
 
-  async function download(kind: "geojson" | "shp" | "gpkg" | "csv" | "summary") {
+  async function download(kind: "csv" | "xlsx" | "geojson" | "shp" | "gpkg") {
     if (!result) return;
     const { plots, crs } = result.boundary;
-    if (kind === "geojson") saveText("plots_recentered.geojson", geojsonText(plots, result.shifts, crs));
     if (kind === "csv") saveText("plots_recentered.csv", csvText(result.shifts, plots));
-    if (kind === "summary") saveText("parcel_summary.txt", summaryText(result.shifts, result.method, t));
+    if (kind === "xlsx") saveBlob("plots_recentered.xlsx", await xlsxBlob(result.shifts, plots));
+    if (kind === "geojson") saveText("plots_recentered.geojson", geojsonText(plots, result.shifts, crs));
     if (kind === "shp") saveBlob("plots_recentered.zip", await shapefileZip(plots, result.shifts, crs));
     if (kind === "gpkg") saveBlob("plots_recentered.gpkg", await geopackageBlob(plots, result.shifts, crs));
   }
@@ -478,28 +477,18 @@ export function ParcelApp() {
                 <label><input type="checkbox" checked={showOriginal} onChange={(event) => setShowOriginal(event.target.checked)} /> {t("Original")}</label>
                 <label><input type="checkbox" checked={showShifted} onChange={(event) => setShowShifted(event.target.checked)} /> {t("Re-centered")}</label>
               </div>
-              <details className="alignment-summary"><summary className="cursor-pointer text-sm font-medium">{t("Summary")}</summary>
-              <p className="mt-1 text-sm">{t(result.method === "chm" ? "Provided CHM" : result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
-              <p className="text-sm text-muted">
-                {fillText("Median shift {m} m", { m: num(medianShift(result)) })}
-                {" · "}
-                {fillText("95th {p} m", { p: num(quantileShift(result, 0.95)) })}
-                {" · "}
-                {fillText("Max {m} m", { m: num(maxShift(result)) })}
-              </p>
-              <ul className="mt-2 flex flex-col gap-1 text-[13px] text-muted">
-                {result.warnings.map((warning, index) => (
-                  <li key={index}>{warningLine(warning, fillText)}</li>
-                ))}
-              </ul>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => void download("shp")}>{t("Shapefile")}</Button>
-                <Button size="sm" onClick={() => void download("gpkg")}>{t("GeoPackage")}</Button>
-                <Button size="sm" onClick={() => void download("geojson")}>{t("GeoJSON")}</Button>
-                <Button size="sm" onClick={() => void download("csv")}>{t("CSV")}</Button>
-                <Button size="sm" onClick={() => void download("summary")}>{t("Summary")}</Button>
+              <div className="mt-3">
+                <h2 className="mb-2 text-sm font-medium">{t("Downloads")}</h2>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => void download("csv")}>{t("CSV")}</Button>
+                  <Button size="sm" onClick={() => void download("xlsx")}>{t("Excel")}</Button>
+                  <Button size="sm" onClick={() => void download("geojson")}>{t("GeoJSON")}</Button>
+                  <Button size="sm" onClick={() => void download("shp")}>{t("Shapefile")}</Button>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => void download("gpkg")}>{t("GeoPackage")}</Button>
+                </div>
               </div>
-              </details>
             </div>
           ) : null}
           <footer className="border-t border-black/5 px-4 py-3 text-xs leading-5 text-muted">
@@ -720,38 +709,6 @@ function previewImage(result: RunResult | null): MapImage | null {
     url: canvas.toDataURL("image/jpeg", 0.82),
     coordinates: [project(west, north), project(east, north), project(east, south), project(west, south)],
   };
-}
-
-function warningLine(warning: WarningCode, fillText: (template: string, values: Record<string, string | number>) => string) {
-  if (warning.code === "gsd-ortho") return fillText("The orthomosaic ground sample distance is {gsd} m. It is typically 0.03 m or finer.", { gsd: warning.gsd.toFixed(3) });
-  if (warning.code === "gsd-dsm") return fillText("The DSM ground sample distance is {gsd} m. It is typically 0.10 m or finer.", { gsd: warning.gsd.toFixed(3) });
-  if (warning.code === "units") return fillText("Horizontal units are feet. Distances here are typically meters, and the shifts are written in the file units.", {});
-  if (warning.code === "no-vertical") return fillText("The DSM has no vertical datum. Heights are typically meters from the GNSS survey.", {});
-  if (warning.code === "datum-old") return fillText("The datum looks like NAD27. A current GNSS datum such as WGS84, NAD83, or ITRF is typical.", {});
-  if (warning.code === "alley") return fillText("Heights between the plots are high (median {h} m). Alleys are typically near zero, so the canopy height can be biased.", { h: warning.h.toFixed(2) });
-  if (warning.code === "shift") return fillText("The median shift is {m} m. A leftover shift is typically under 0.3 m. Check the ground control.", { m: warning.m.toFixed(2) });
-  return fillText("{n} of {total} plots were clamped. Clamps are typically rare.", { n: warning.n, total: warning.total });
-}
-
-function medianShift(result: RunResult) {
-  return quantileShift(result, 0.5);
-}
-
-function maxShift(result: RunResult) {
-  return Math.max(0, ...result.shifts.map((shift) => shift.shiftM));
-}
-
-function quantileShift(result: RunResult, q: number) {
-  const values = result.shifts.filter((shift) => shift.flag !== "skipped").map((shift) => shift.shiftM).sort((a, b) => a - b);
-  if (!values.length) return 0;
-  const index = (values.length - 1) * q;
-  const lo = Math.floor(index);
-  const hi = Math.ceil(index);
-  return values[lo] * (1 - (index - lo)) + values[hi] * (index - lo);
-}
-
-function num(value: number) {
-  return Number.isFinite(value) ? value.toFixed(2) : "0";
 }
 
 function saveText(name: string, text: string) {
