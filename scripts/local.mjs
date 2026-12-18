@@ -11,8 +11,9 @@ const next = "node_modules/next/dist/bin/next";
 process.env.NEXT_TELEMETRY_DISABLED = "1";
 
 function npm(...args) {
-  // All arguments are fixed by the launcher. npm.cmd requires a Windows shell.
-  execFileSync(windows ? "npm.cmd" : "npm", args, { stdio: "inherit", shell: windows });
+  // All arguments are fixed by the launcher. Invoke npm.cmd through cmd.exe so Node 24 does not warn about shell: true.
+  if (windows) execFileSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm.cmd", ...args], { stdio: "inherit" });
+  else execFileSync("npm", args, { stdio: "inherit" });
 }
 
 function fingerprint(patterns) {
