@@ -75,17 +75,6 @@ export function runWarnings(shifts: PlotShift[], alleyMedian: number): WarningCo
   return warnings;
 }
 
-export function summaryStats(shifts: PlotShift[]) {
-  const used = shifts.filter((shift) => shift.flag !== "skipped");
-  const values = used.map((shift) => shift.shiftM).sort((a, b) => a - b);
-  const flags: Record<string, number> = {};
-  for (const shift of shifts) {
-    const parts = shift.flag.split(";").map((part) => part.trim()).filter(Boolean);
-    for (const flag of parts.length ? parts : ["ok"]) flags[flag] = (flags[flag] ?? 0) + 1;
-  }
-  return { plots: shifts.length, median: quantile(values, 0.5), p95: quantile(values, 0.95), max: values.length ? values[values.length - 1] : 0, flags };
-}
-
 function quantile(sorted: number[], q: number) {
   if (!sorted.length) return NaN;
   const index = (sorted.length - 1) * q;

@@ -36,13 +36,11 @@ try {
   await button("Cancel").click();
   assert.equal(await button("CSV").count(), 0);
   await run.click();
-  const summary = page.locator(".alignment-summary");
-  await summary.waitFor();
-  assert.equal(await summary.evaluate(el => el.open), false);
-  await summary.locator("summary").click();
+  await page.getByRole("heading", { name: "Downloads" }).waitFor();
   await button("CSV").waitFor();
+  assert.equal(await page.locator(".alignment-summary").count(), 0);
   assert.ok(await page.locator(".map-root.maplibregl-map").evaluate((el) => el.clientHeight > 300));
-  for (const format of ["CSV", "GeoJSON", "Shapefile", "GeoPackage", "Summary"]) {
+  for (const format of ["CSV", "Excel", "GeoJSON", "Shapefile", "GeoPackage"]) {
     const [file] = await Promise.all([page.waitForEvent("download"), button(format).click()]);
     const bytes = await readFile(await file.path());
     assert.ok(bytes.length > 0);
@@ -57,11 +55,12 @@ try {
       assert.ok(column("dx").every((x) => Math.abs(x - 0.30) < 0.05));
       assert.ok(column("dy").every((y) => Math.abs(y + 0.15) < 0.05));
     }
+    if (format === "Excel") assert.equal(file.suggestedFilename(), "plots_recentered.xlsx");
   }
-  for (const [lang, label, expected] of [["es", "Resumen", "Desplazamiento mediano"], ["pt", "Resumo", "Deslocamento mediano"], ["en", "Summary", "Median shift"]]) {
+  for (const [lang, heading] of [["es", "Descargas"], ["pt", "Downloads"], ["en", "Downloads"]]) {
     await page.locator(".brand-bar button").filter({ hasText: lang }).click();
-    const [file] = await Promise.all([page.waitForEvent("download"), button(label).click()]);
-    assert.ok((await readFile(await file.path(), "utf8")).includes(expected));
+    await page.getByRole("heading", { name: heading }).waitFor();
+    assert.equal(await button("Excel").count(), 1);
   }
   await page.locator(".field input").first().fill("0.1");
   assert.equal(await button("CSV").count(), 0);

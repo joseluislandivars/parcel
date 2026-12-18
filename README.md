@@ -41,7 +41,7 @@ In the local app, choose **Load sample field → Run**. The [synthetic field](pu
 3. **[Fit the rows and plots](lib/v3.ts).** A linear discriminant uses color and texture to separate plants from alleys. Parcel combines standardized height and plant probability with NDVI and NDRE when the required bands are available. It moves each row together, then fits opposite plot edges along and across the row.
 4. **[Check the shifts](lib/shift-safety.ts).** Parcel limits extreme offsets and checks neighbors and overlaps. Review warnings and compare **Original** with **Re-centered** before using the results.
 
-For a large trial, enter a few **Rows** such as `1-4, 8` first. Leave the box empty for the full field. Export the adjusted polygons as a zipped shapefile, GeoPackage, or GeoJSON. The CSV reports `dx` and `dy` in the working coordinate system and `shift_m` in meters. The summary reports flags and shift statistics.
+For a large trial, enter a few **Rows** such as `1-4, 8` first. Leave the box empty for the full field. Export the adjusted polygons as a zipped shapefile, GeoPackage, or GeoJSON. The CSV and Excel files report `dx` and `dy` in the working coordinate system and `shift_m` in meters.
 
 <details>
 <summary>Development and tests</summary>
