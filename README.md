@@ -4,6 +4,10 @@ Parcel realigns plot boundaries on each drone orthomosaic for more accurate phen
 
 Run Parcel locally on a desktop or laptop. Processing large images uses your computer’s memory and CPU.
 
+[Watch the Parcel walkthrough](https://joseluislandivars.github.io/field-tools/#watch-parcel) (33 seconds, English) · [Captions](docs/videos/Parcel-English.srt)
+
+https://github.com/user-attachments/assets/43444707-99fd-4cb3-a89f-bce760a722a4
+
 ## Run locally
 
 [Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/main.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
@@ -55,6 +59,8 @@ Run `npm run dev` for development. For the Python comparison test, activate a Py
 ## Credits
 
 Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research. [MIT license](LICENSE).
+
+The walkthrough uses a subset of the [PHENOWEX drone dataset](https://doi.org/10.5281/zenodo.23529043) from Athalassa, Cyprus, by Sajjad et al. (2026), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For this demonstration, we shifted a copy of the boundaries 25 cm north.
 
 ## How to cite
 
