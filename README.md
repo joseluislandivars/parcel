@@ -4,7 +4,7 @@ Parcel realigns plot boundaries on each drone orthomosaic for more accurate phen
 
 Run Parcel locally on a desktop or laptop. Processing large images uses your computer’s memory and CPU.
 
-[Watch the Parcel walkthrough](https://joseluislandivars.github.io/field-tools/#watch-parcel) (33 seconds, English) · [Captions](docs/videos/Parcel-English.srt)
+[Watch the Parcel walkthrough](https://joseluislandivars.github.io/field-tools/#watch-parcel) (33 seconds, English)
 
 https://github.com/user-attachments/assets/43444707-99fd-4cb3-a89f-bce760a722a4
 
