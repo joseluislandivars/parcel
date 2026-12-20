@@ -397,43 +397,45 @@ export function ParcelApp() {
             <button type="button" className="flex items-center gap-1 self-start text-xs text-muted" onClick={() => setDetailsOpen(true)} title={t("Ground control")} aria-label={t("Ground control")}><Info className="h-4 w-4" />{t("Ground control")}</button>
           </div>
           <div className="border-t border-black/5 px-4 py-2">
-            <h2 className="mb-1 text-sm font-medium">{t("Parameters")}</h2>
-            <div className="grid grid-cols-2 min-[470px]:grid-cols-3 gap-x-2 gap-y-1">
-              {PARAM_FIELDS.map((field) => (
-                <label key={field.key} className="field">
-                  <span className="flex items-center">{t(field.label)}<ParameterInfo text={t(PARAMETER_HELP[field.key])} />{suggestions && field.key in suggestions && !edited.has(field.key) ? <span className="text-[10px]">{t("Auto")}</span> : null}</span>
+            <details className="rounded-2xl bg-black/[0.03] px-3 py-2 text-sm">
+              <summary className="cursor-pointer">{t("Advanced")}</summary>
+              <div className="grid grid-cols-2 min-[470px]:grid-cols-3 gap-x-2 gap-y-1">
+                {PARAM_FIELDS.map((field) => (
+                  <label key={field.key} className="field">
+                    <span className="flex items-center">{t(field.label)}<ParameterInfo text={t(PARAMETER_HELP[field.key])} />{suggestions && field.key in suggestions && !edited.has(field.key) ? <span className="text-[10px]">{t("Auto")}</span> : null}</span>
+                    <input
+                      type="number"
+                      step={field.step}
+                      value={Number.isNaN(params[field.key]) ? "" : params[field.key]}
+                      onChange={(event) => { setEdited((current) => new Set(current).add(field.key)); setParams((current) => ({ ...current, [field.key]: event.target.value === "" ? NaN : Number(event.target.value) })); }}
+                    />
+                  </label>
+                ))}
+                <label className="field">
+                  <span className="flex items-center">{t("Rows, optional")}<ParameterInfo text={t(PARAMETER_HELP.rows)} /></span>
                   <input
-                    type="number"
-                    step={field.step}
-                    value={Number.isNaN(params[field.key]) ? "" : params[field.key]}
-                    onChange={(event) => { setEdited((current) => new Set(current).add(field.key)); setParams((current) => ({ ...current, [field.key]: event.target.value === "" ? NaN : Number(event.target.value) })); }}
+                    type="text"
+                    placeholder={t("1-4, 8")}
+                    value={params.rows}
+                    onChange={(event) => setParams((current) => ({ ...current, rows: event.target.value }))}
                   />
                 </label>
-              ))}
-              <label className="field">
-                <span className="flex items-center">{t("Rows, optional")}<ParameterInfo text={t(PARAMETER_HELP.rows)} /></span>
-                <input
-                  type="text"
-                  placeholder={t("1-4, 8")}
-                  value={params.rows}
-                  onChange={(event) => setParams((current) => ({ ...current, rows: event.target.value }))}
-                />
-              </label>
-            </div>
-            {suggestions ? <button type="button" className="mt-2 text-xs text-blue" onClick={() => { setResult(null); setEdited(new Set()); setParams((current) => ({ ...current, ...suggestions })); }}>{t("Reset to suggested")}</button> : null}
+              </div>
+              {suggestions ? <button type="button" className="mt-2 text-xs text-blue" onClick={() => { setResult(null); setEdited(new Set()); setParams((current) => ({ ...current, ...suggestions })); }}>{t("Reset to suggested")}</button> : null}
+            </details>
           </div>
           </fieldset>
           <div className="px-4 pb-3">
             <div className="flex gap-2">
               <Button className="flex-1" variant={running ? "secondary" : "primary"} disabled={loading} onClick={running ? stopRun : run}>
-                {running ? t("Cancel") : t("Run")}
+                {running ? t("Cancel") : t("Align plots")}
               </Button>
               <Button disabled={loading || running} onClick={clearAll}>{t("Clear")}</Button>
             </div>
             {progress ? (
               <div role="status" className="mt-3">
                 <div className="mb-1 flex justify-between text-xs text-muted">
-                  <span>{t(progress.label)}</span>
+                  <span className="task-progress">{t(progress.label)}</span>
                   <span>{Math.round(progress.pct)}%</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-black/10">

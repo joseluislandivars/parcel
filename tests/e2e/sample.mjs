@@ -37,7 +37,7 @@ try {
   await page.getByText("mosaic.tif", { exact: true }).waitFor();
   await page.getByText("surface.tif", { exact: true }).waitFor();
   await page.waitForFunction(() => !document.querySelector("fieldset")?.disabled);
-  const run = button("Run");
+  const run = button("Align plots");
   await run.click();
   await button("Cancel").click();
   assert.equal(await button("CSV").count(), 0);
@@ -68,6 +68,9 @@ try {
     await page.getByRole("heading", { name: heading }).waitFor();
     assert.equal(await button("Excel").count(), 1);
   }
+  const advanced = page.locator("details").filter({ has: page.getByText("Advanced", { exact: true }) });
+  assert.equal(await advanced.evaluate(node => node.open), false);
+  await advanced.locator("summary").click();
   await page.locator(".field input").first().fill("0.1");
   assert.equal(await button("CSV").count(), 0);
   await button("Clear").click();

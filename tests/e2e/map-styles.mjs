@@ -46,9 +46,10 @@ try {
   await page.getByLabel("DSM", { exact: true }).setInputFiles(PARCEL_DSM);
   if (PARCEL_CHM) await page.getByLabel("CHM, optional", { exact: true }).setInputFiles(PARCEL_CHM);
   await page.waitForFunction(() => window.parcelMapState?.()?.raster === true, null, { timeout: 120000 });
+  if (process.env.PARCEL_RESOLUTION) await page.getByText("Advanced", { exact: true }).click();
   if (process.env.PARCEL_RESOLUTION) await page.locator(".field").filter({ hasText: "Resolution (m)" }).locator("input").fill(process.env.PARCEL_RESOLUTION);
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await page.locator(".results-sheet summary").waitFor({ timeout: 600000 });
+  await page.getByRole("button", { name: "Align plots", exact: true }).click();
+  await page.getByRole("button", { name: "CSV", exact: true }).waitFor({ timeout: 600000 });
   await page.getByLabel("Original", { exact: true }).uncheck();
   await page.waitForFunction(() => { const state = window.parcelMapState?.(); return state?.original === "none" && !state.moving; });
   const initial = await page.evaluate(() => window.parcelMapState(0.63));
