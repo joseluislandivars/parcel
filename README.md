@@ -37,7 +37,7 @@ The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m
 
 ## How Parcel aligns plots
 
-1. **Load the layers.** Choose a zipped shapefile, GeoPackage, or GeoJSON, an RGB or multispectral orthomosaic, and a digital surface model (DSM). Use aligned GeoTIFFs in the same projected coordinate system. Parcel can reproject WGS84 GeoJSON. Check RGB band order and [ground control](https://agrilifelearn.tamu.edu/s/product/unmanned-aircraft-system-uas-manual/01t4x000005G3ZxAAK) first.
+1. **Load the layers.** Choose a zipped shapefile, GeoPackage, or GeoJSON, an RGB or multispectral orthomosaic, and a digital surface model (DSM). Use aligned GeoTIFFs in the same projected coordinate system. Parcel can reproject WGS84 GeoJSON. Check RGB band order and ground control first.
 2. **Estimate canopy height.** Parcel uses a supplied canopy height model (CHM) first. Otherwise it subtracts an aligned digital terrain model (DTM) from the DSM. If the DTM is missing or registration fails, it subtracts the local fifth percentile of surface height in a 3 m window.
 3. **[Fit the rows and plots](lib/v3.ts).** A linear discriminant uses color and texture to separate plants from alleys. Parcel combines standardized height and plant probability with NDVI and NDRE when the required bands are available. It moves each row together, then fits opposite plot edges along and across the row.
 4. **[Check the shifts](lib/shift-safety.ts).** Parcel limits extreme offsets and checks neighbors and overlaps. Review warnings and compare **Original** with **Re-centered** before using the results.

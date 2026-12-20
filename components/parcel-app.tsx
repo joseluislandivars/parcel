@@ -22,8 +22,6 @@ import { csvText, geopackageBlob, geojsonText, shapefileZip, xlsxBlob } from "@/
 import type { RunResult } from "@/lib/pipeline";
 import { DEFAULT_PARAMS, type Params, type Plot } from "@/lib/types";
 
-const MANUAL = "https://agrilifelearn.tamu.edu/s/product/unmanned-aircraft-system-uas-manual/01t4x000005G3ZxAAK";
-
 const PARAM_FIELDS: { key: keyof Params; label: string; step: string }[] = [
   { key: "res", label: "Resolution (m)", step: "0.005" },
   { key: "search", label: "Search (m)", step: "0.1" },
@@ -477,10 +475,6 @@ export function ParcelApp() {
               <li>{t("One correction service is u-blox Thingstream PointPerfect Flex, which sends RTCM over NTRIP/IP. That is only a suggestion.")}</li>
               <li>{t("Without a GNSS receiver, keep the GCPs in the same spots and process every flight with the same GCP coordinate file; the dates will line up with each other, but not with true ground positions.")}</li>
               <li>{t("Even with an RTK drone, survey a few targets with GNSS on a tripod and use them as checkpoints; it's the standard way to verify the map's accuracy.")}</li>
-              <li>
-                {t("The field procedure is in the free UAS manual.")}{" "}
-                <a className="text-blue" href={MANUAL} target="_blank" rel="noreferrer">{t("UAS manual")}</a>
-              </li>
             </ul>
             <Button className="mt-4" onClick={() => setDetailsOpen(false)}>{t("Close")}</Button>
           </div>
