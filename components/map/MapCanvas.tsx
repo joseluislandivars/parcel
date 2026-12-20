@@ -52,7 +52,8 @@ export function MapCanvas({
   const scaleRef = useRef<ScaleControl | null>(null);
   const locale = useLocale();
   const localeRef = useRef(locale);
-  localeRef.current = locale;
+  // Keep the latest locale available to the map setup effect without updating a ref during render.
+  useEffect(() => { localeRef.current = locale; }, [locale]);
   const fitted = useRef<string>("");
   const dataRef = useRef({ original, shifted, image, showOriginal, showShifted });
   useEffect(() => { dataRef.current = { original, shifted, image, showOriginal, showShifted }; }, [original, shifted, image, showOriginal, showShifted]);
