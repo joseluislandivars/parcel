@@ -361,8 +361,8 @@ export function ParcelApp() {
           </div>
           <LanguageToggle />
         </div>
-        <div className="pointer-events-auto flex gap-2">
-          <div className="glass flex h-10 overflow-hidden rounded-2xl">
+        <div className="map-toolbar pointer-events-auto flex gap-2">
+          <div className="map-tool-group glass flex h-10 overflow-hidden rounded-2xl">
             <IconButton label={t("Zoom in")} onClick={() => setZoom((item) => ({ dir: 1, n: (item?.n ?? 0) + 1 }))}>
               <Plus className="h-4 w-4" />
             </IconButton>
@@ -370,9 +370,9 @@ export function ParcelApp() {
               <Minus className="h-4 w-4" />
             </IconButton>
           </div>
-          <div ref={mapMenuRef} className="relative glass flex h-10 rounded-2xl" onKeyDown={(event) => { if (event.key === "Escape") setMapMenuOpen(false); }}>
+          <div ref={mapMenuRef} className="map-tool-group relative glass flex h-10 rounded-2xl" onKeyDown={(event) => { if (event.key === "Escape") setMapMenuOpen(false); }}>
             <IconButton label={t("Map style")} onClick={() => setMapMenuOpen((open) => !open)}><Layers className="h-4 w-4" /></IconButton>
-            {mapMenuOpen ? <div role="menu" className="absolute left-0 top-12 z-50 grid w-40 rounded-xl bg-white p-1 shadow-lg">
+            {mapMenuOpen ? <div role="menu" className="map-style-menu absolute left-0 top-12 z-50 grid w-40 rounded-xl bg-white p-1 shadow-lg">
               {BASEMAP_LABELS.map((item) => <button key={item.id} type="button" role="menuitemradio" aria-checked={basemap === item.id} className={cn("rounded-lg px-2 py-1.5 text-left text-sm", basemap === item.id && "bg-black/5 font-medium")} onClick={() => { setBasemap(item.id); setMapMenuOpen(false); }}>{t(item.label)}</button>)}
             </div> : null}
           </div>
@@ -485,7 +485,7 @@ export function ParcelApp() {
       ) : null}
       {areaSummary ? (
         <div className="map-dock">
-          <AreaPill label={boundaryFile?.name ?? t("Boundary")} summary={areaSummary} />
+          <AreaPill label={t("Field")} summary={areaSummary} />
         </div>
       ) : null}
       <div className="map-legend pointer-events-none absolute z-20 items-center rounded-full bg-white/90 px-3 text-xs text-ink shadow">
