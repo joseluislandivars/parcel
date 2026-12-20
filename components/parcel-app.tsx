@@ -5,6 +5,8 @@ import proj4 from "proj4";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast, Toaster } from "sonner";
+import { AreaPill } from "@/components/area-pill";
+import { summarizeAreas } from "@/lib/area-pill";
 import { LocalRun } from "@/components/local-run";
 import { LanguageToggle, useDocumentLanguage, useT } from "@/components/locale";
 import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
@@ -195,6 +197,7 @@ export function ParcelApp() {
     });
     return toFeatures(moved, result.boundary.crs, result.shifts);
   }, [result]);
+  const areaSummary = useMemo(() => summarizeAreas((shifted ?? original)?.features), [shifted, original]);
 
   useEffect(() => {
     if (!inputImage?.url.startsWith("blob:")) return;
@@ -478,6 +481,11 @@ export function ParcelApp() {
             </ul>
             <Button className="mt-4" onClick={() => setDetailsOpen(false)}>{t("Close")}</Button>
           </div>
+        </div>
+      ) : null}
+      {areaSummary ? (
+        <div className="map-dock">
+          <AreaPill label={boundaryFile?.name ?? t("Boundary")} summary={areaSummary} />
         </div>
       ) : null}
       <div className="map-legend pointer-events-none absolute z-20 items-center rounded-full bg-white/90 px-3 text-xs text-ink shadow">

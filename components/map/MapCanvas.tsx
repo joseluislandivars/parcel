@@ -1,8 +1,8 @@
 "use client";
 
-import { GeoJSONSource, type ImageSource, Map, setWorkerUrl } from "maplibre-gl";
+import { GeoJSONSource, type ImageSource, Map, ScaleControl, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
-import { useT } from "@/components/locale";
+import { useLocale, useT } from "@/components/locale";
 import { BASEMAPS, type BasemapId } from "@/components/map/basemaps";
 import { styleKeepingCamera } from "@/lib/map-style";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -49,9 +49,14 @@ export function MapCanvas({
   const [fallback, setFallback] = useState(false);
   const [fallbackZoom, setFallbackZoom] = useState(0);
   const mapRef = useRef<Map | null>(null);
+  const scaleRef = useRef<ScaleControl | null>(null);
+  const locale = useLocale();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const fitted = useRef<string>("");
   const dataRef = useRef({ original, shifted, image, showOriginal, showShifted });
   useEffect(() => { dataRef.current = { original, shifted, image, showOriginal, showShifted }; }, [original, shifted, image, showOriginal, showShifted]);
+  useEffect(() => { scaleRef.current?.setUnit(locale === "en" ? "imperial" : "metric"); }, [locale]);
   const appliedBasemap = useRef(basemap);
   const rasterSettings = useRef<{ opacity: number; visibility: "visible" | "none" }>({ opacity: 1, visibility: "visible" });
 
@@ -72,6 +77,9 @@ export function MapCanvas({
       setFallback(true);
       return;
     }
+    const scale = new ScaleControl({ maxWidth: 120, unit: localeRef.current === "en" ? "imperial" : "metric" });
+    scaleRef.current = scale;
+    map.addControl(scale, "bottom-left");
     map.on("style.load", () => applyData(map, dataRef.current, rasterSettings.current));
     map.on("load", () => { const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(dataRef.current.image); if (bounds) map.fitBounds(bounds, { padding: fieldPadding(), duration: 0, maxZoom: 21 }); });
     // Set compact mode before style data arrives so MapLibre leaves the details closed.
