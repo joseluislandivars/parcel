@@ -66,3 +66,7 @@ The walkthrough uses a subset of the [PHENOWEX drone dataset](https://doi.org/10
 ## How to cite
 
 Jose L. Landivar Scott (2026). *Parcel* ([v1.0.0](https://github.com/joseluislandivars/parcel/releases/tag/v1.0.0)).
+
+## Support
+
+- **Stars:** If you find this tool useful, please click the ⭐ **Star** button at the top of this GitHub page!
