@@ -13,13 +13,13 @@ try {
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.getByText("Running locally").waitFor();
   assert.equal(await button("Load sample field").count(), 0);
-  assert.equal(await page.locator(".brand-bar").getByText("Parcel", { exact: true }).count(), 1);
-  assert.equal(await page.locator(".brand-bar p").count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Parcel", exact: true }).count(), 1);
+  assert.equal(await page.locator(".language-pill p").count(), 0);
   assert.equal(await page.getByText("Re-center plot boundaries on the orthomosaic.").count(), 0);
   for (const lang of ["pt", "es", "en"]) {
-    await page.locator(".brand-bar button").filter({ hasText: lang }).click();
+    await page.locator(".language-pill button").filter({ hasText: lang }).click();
     await page.waitForFunction((id) => document.documentElement.lang === id, lang);
-    assert.equal(await page.locator(".brand-bar [aria-pressed=true]").count(), 1);
+    assert.equal(await page.locator(".language-pill [aria-pressed=true]").count(), 1);
     assert.equal(await page.locator("footer strong").textContent(), "Jose L. Landivar Scott");
     assert.match(await page.locator("footer").textContent(), /Texas A&M AgriLife Research/);
   }
@@ -67,7 +67,7 @@ try {
     if (format === "Excel") assert.equal(file.suggestedFilename(), "plots_recentered.xlsx");
   }
   for (const [lang, heading] of [["es", "Descargas"], ["pt", "Downloads"], ["en", "Downloads"]]) {
-    await page.locator(".brand-bar button").filter({ hasText: lang }).click();
+    await page.locator(".language-pill button").filter({ hasText: lang }).click();
     await page.getByRole("heading", { name: heading }).waitFor();
     assert.equal(await button("Excel").count(), 1);
   }
@@ -83,10 +83,12 @@ try {
   for (const width of [1280, 820, 375]) {
     await page.setViewportSize({ width, height: 760 });
     const sheet = await page.locator(".results-sheet").boundingBox();
-    const bar = await page.locator(".brand-bar").boundingBox();
-    const langSwitch = await page.locator(".brand-bar [role=group]").boundingBox();
+    const bar = await page.locator(".language-pill").boundingBox();
+    assert.ok(bar.width < 150 && bar.height <= 44);
+    assert.equal(await page.locator(".language-pill button").count(), 3);
+    const langSwitch = await page.locator(".language-pill [role=group]").boundingBox();
     headerHeights.push(bar.height);
-    assert.equal(await page.locator(".brand-bar p").count(), 0);
+    assert.equal(await page.locator(".language-pill p").count(), 0);
     assert.ok(Math.abs(langSwitch.height - 32) < 1);
     assert.ok(Math.abs((bar.y + bar.height / 2) - (langSwitch.y + langSwitch.height / 2)) < 2);
     if (width !== 1280) assert.ok(bar.x + bar.width <= sheet.x || bar.y + bar.height <= sheet.y);
