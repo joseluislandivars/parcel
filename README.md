@@ -24,6 +24,8 @@ Large mosaics without built-in previews appear in sections as they load. The map
 
 Choose **Align plots** to use the suggested values. Open **Advanced** to review or adjust them.
 
+Choose **Units** to use metres, square metres and hectares or feet, square feet and acres. Switch at any time to update settings, results and downloads. Parcel converts the shift distances and keeps map coordinates in their original projection.
+
 ## Example output
 
 The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m east and 0.15 m south. Parcel estimates a median shift of **0.338 m**. Compare the blue outlines with the green canopy.

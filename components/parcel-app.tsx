@@ -5,6 +5,8 @@ import proj4 from "proj4";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast, Toaster } from "sonner";
+import { UnitPicker } from "@/components/unit-picker";
+import { factor, guidance, inputText, type Unit } from "@/lib/units";
 import { AreaPill } from "@/components/area-pill";
 import { summarizeAreas } from "@/lib/area-pill";
 import { LocalRun } from "@/components/local-run";
@@ -38,6 +40,7 @@ const PARAM_FIELDS: { key: keyof Params; label: string; step: string }[] = [
 ];
 
 export function ParcelApp() {
+  const [unit, setUnit] = useState<Unit>("m");
   const t = useT();
   useDocumentLanguage();
   const [boundaryFile, setBoundaryFile] = useState<File | null>(null);
@@ -339,20 +342,27 @@ export function ParcelApp() {
     }
   }
 
+  const medianShift = useMemo(() => {
+    const lengths = result?.shifts.filter(s => s.flag !== "skipped").map(s => s.shiftM).sort((a, b) => a - b);
+    if (!lengths?.length) return null;
+    const mid = Math.floor(lengths.length / 2);
+    return (lengths[mid] + lengths[lengths.length - 1 - mid]) / 2;
+  }, [result]);
+
   async function download(kind: "csv" | "xlsx" | "geojson" | "shp" | "gpkg") {
     if (!result) return;
     const { plots, crs } = result.boundary;
-    if (kind === "csv") saveText("plots_recentered.csv", csvText(result.shifts, plots));
-    if (kind === "xlsx") saveBlob("plots_recentered.xlsx", await xlsxBlob(result.shifts, plots));
-    if (kind === "geojson") saveText("plots_recentered.geojson", geojsonText(plots, result.shifts, crs));
-    if (kind === "shp") saveBlob("plots_recentered.zip", await shapefileZip(plots, result.shifts, crs));
-    if (kind === "gpkg") saveBlob("plots_recentered.gpkg", await geopackageBlob(plots, result.shifts, crs));
+    if (kind === "csv") saveText("plots_recentered.csv", csvText(result.shifts, plots, unit, crs));
+    if (kind === "xlsx") saveBlob("plots_recentered.xlsx", await xlsxBlob(result.shifts, plots, unit, crs));
+    if (kind === "geojson") saveText("plots_recentered.geojson", geojsonText(plots, result.shifts, crs, unit));
+    if (kind === "shp") saveBlob("plots_recentered.zip", await shapefileZip(plots, result.shifts, crs, unit));
+    if (kind === "gpkg") saveBlob("plots_recentered.gpkg", await geopackageBlob(plots, result.shifts, crs, unit));
   }
 
   return (
     <main className="relative h-dvh">
       <Toaster theme="light" position="top-center" />
-      <MapCanvas basemap={basemap} original={original} shifted={shifted} showOriginal={showOriginal} showShifted={showShifted} image={image} zoom={zoom} />
+      <MapCanvas metric={unit === "m"} basemap={basemap} original={original} shifted={shifted} showOriginal={showOriginal} showShifted={showShifted} image={image} zoom={zoom} />
       <div className="map-chrome">
         <div className="language-pill glass pointer-events-auto w-fit rounded-full p-[5px]">
           <LanguageToggle className="bg-transparent" />
@@ -382,6 +392,7 @@ export function ParcelApp() {
             <span className="text-xs text-muted">{t("Files stay in this browser.")}</span>
           </div>
           <LocalRun />
+          <UnitPicker unit={unit} change={setUnit} />
           <fieldset disabled={running || loading} onChangeCapture={() => setResult(null)}>
           <div className="flex flex-col gap-1 px-4 py-2">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
@@ -398,12 +409,12 @@ export function ParcelApp() {
               <div className="grid grid-cols-2 min-[470px]:grid-cols-3 gap-x-2 gap-y-1">
                 {PARAM_FIELDS.map((field) => (
                   <label key={field.key} className="field">
-                    <span className="flex items-center">{t(field.label)}<ParameterInfo text={t(PARAMETER_HELP[field.key])} />{suggestions && field.key in suggestions && !edited.has(field.key) ? <span className="text-[10px]">{t("Auto")}</span> : null}</span>
+                    <span className="flex items-center">{t(field.label).replace("(m)", "(" + unit + ")")}<ParameterInfo text={t(PARAMETER_HELP[field.key])} />{suggestions && field.key in suggestions && !edited.has(field.key) ? <span className="text-[10px]">{t("Auto")}</span> : null}</span>
                     <input
                       type="number"
-                      step={field.step}
-                      value={Number.isNaN(params[field.key]) ? "" : params[field.key]}
-                      onChange={(event) => { setEdited((current) => new Set(current).add(field.key)); setParams((current) => ({ ...current, [field.key]: event.target.value === "" ? NaN : Number(event.target.value) })); }}
+                      step={inputText(Number(field.step), field.label.endsWith("(m)") ? factor(unit) : 1)}
+                      value={inputText(Number(params[field.key]), field.label.endsWith("(m)") ? factor(unit) : 1)}
+                      onChange={(event) => { setEdited((current) => new Set(current).add(field.key)); setParams((current) => ({ ...current, [field.key]: event.target.value === "" ? NaN : Number(event.target.value) / (field.label.endsWith("(m)") ? factor(unit) : 1) })); }}
                     />
                   </label>
                 ))}
@@ -442,6 +453,9 @@ export function ParcelApp() {
           </div>
           {result ? (
             <div className="border-t border-black/5 px-4 py-3">
+              {medianShift != null && (
+                <p className="mb-2 text-xs text-muted">{t("Median shift")} {(medianShift * factor(unit)).toFixed(3)} {unit}</p>
+              )}
               <div className="mb-2 flex gap-4 text-sm">
                 <label><input type="checkbox" checked={showOriginal} onChange={(event) => setShowOriginal(event.target.checked)} /> {t("Original")}</label>
                 <label><input type="checkbox" checked={showShifted} onChange={(event) => setShowShifted(event.target.checked)} /> {t("Re-centered")}</label>
@@ -471,8 +485,8 @@ export function ParcelApp() {
           <div className="glass max-h-[80dvh] overflow-auto max-w-md rounded-3xl p-5" onClick={(event) => event.stopPropagation()} role="dialog" aria-labelledby="gcp-title">
             <h2 id="gcp-title" className="text-base font-semibold">{t("Ground control")}</h2>
             <ul className="mt-2 flex list-disc flex-col gap-2 pl-4 text-sm leading-snug">
-              <li>{t("A phone GPS is typically off by 3–5 m or more. That is not enough for plant height or biomass.")}</li>
-              <li>{t("Survey GCPs with a GNSS receiver and RTK, on a tripod over the target center (for example an Emlid RS2+). That typically gets about 1–2 cm horizontal and 2–3 cm vertical.")}</li>
+              <li>{guidance(t("A phone GPS is typically off by 3–5 m or more. That is not enough for plant height or biomass."), unit)}</li>
+              <li>{guidance(t("Survey GCPs with a GNSS receiver and RTK, on a tripod over the target center (for example an Emlid RS2+). That typically gets about 1–2 cm horizontal and 2–3 cm vertical."), unit)}</li>
               <li>{t("One correction service is u-blox Thingstream PointPerfect Flex, which sends RTCM over NTRIP/IP. That is only a suggestion.")}</li>
               <li>{t("Without a GNSS receiver, keep the GCPs in the same spots and process every flight with the same GCP coordinate file; the dates will line up with each other, but not with true ground positions.")}</li>
               <li>{t("Even with an RTK drone, survey a few targets with GNSS on a tripod and use them as checkpoints; it's the standard way to verify the map's accuracy.")}</li>
@@ -483,7 +497,7 @@ export function ParcelApp() {
       ) : null}
       {areaSummary ? (
         <div className="map-dock">
-          <AreaPill label={t("Field")} summary={areaSummary} />
+          <AreaPill metric={unit === "m"} label={t("Field")} summary={areaSummary} />
         </div>
       ) : null}
       <div className="map-legend pointer-events-none absolute z-20 items-center rounded-full bg-white/90 px-3 text-xs text-ink shadow">

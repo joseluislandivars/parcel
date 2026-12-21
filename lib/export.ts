@@ -2,7 +2,8 @@ import { Buffer } from "buffer";
 import JSZip from "jszip";
 import { loadSql } from "@/lib/boundary";
 import { translatePlot } from "@/lib/geometry";
-import type { Crs } from "@/lib/crs";
+import { factor, type Unit } from "@/lib/units";
+import { metresPerUnit, type Crs } from "@/lib/crs";
 import type { Plot, PlotShift } from "@/lib/types";
 
 export function shiftedPlots(plots: Plot[], shifts: PlotShift[]) {
@@ -14,10 +15,14 @@ export function shiftedPlots(plots: Plot[], shifts: PlotShift[]) {
 }
 
 const GENERATED = ["plot_id", "row", "dx", "dy", "shift_m", "flag"] as const;
-function exportRows(plots: Plot[], shifts: PlotShift[]) {
+function exportRows(plots: Plot[], shifts: PlotShift[], unit: Unit, crs?: Crs) {
+  // dx and dy translate geometry in native CRS units. shiftM is already metric.
+  const scale = factor(unit);
+  const axis = metresPerUnit(crs?.unit ?? "m") * scale;
   const names = [...new Set(plots.flatMap((plot) => Object.keys(plot.properties ?? {})))];
   const used = new Set(names.map((name) => name.toLowerCase()));
-  const generated = GENERATED.map((name) => {
+  const fields = unit === "ft" ? ["plot_id", "row", "dx_ft", "dy_ft", "shift_ft", "flag"] : GENERATED;
+  const generated = fields.map((name) => {
     let candidate: string = name;
     while (used.has(candidate.toLowerCase())) candidate = `parcel_${candidate}`;
     used.add(candidate.toLowerCase());
@@ -26,16 +31,16 @@ function exportRows(plots: Plot[], shifts: PlotShift[]) {
   const byId = new Map(shifts.map((shift) => [shift.id, shift]));
   return { names: [...names, ...generated], rows: plots.map((plot) => {
     const shift = byId.get(plot.id);
-    return { ...plot.properties, [generated[0]]: plot.id, [generated[1]]: shift?.row ?? "", [generated[2]]: round(shift?.dx ?? 0), [generated[3]]: round(shift?.dy ?? 0), [generated[4]]: round(shift?.shiftM ?? 0), [generated[5]]: shift?.flag ?? "" };
+    return { ...plot.properties, [generated[0]]: plot.id, [generated[1]]: shift?.row ?? "", [generated[2]]: round((shift?.dx ?? 0) * axis), [generated[3]]: round((shift?.dy ?? 0) * axis), [generated[4]]: round((shift?.shiftM ?? 0) * scale), [generated[5]]: shift?.flag ?? "" };
   }) };
 }
 function textValue(value: unknown) {
   return value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-export function geojsonText(plots: Plot[], shifts: PlotShift[], crs: Crs) {
+export function geojsonText(plots: Plot[], shifts: PlotShift[], crs: Crs, unit: Unit = "m") {
   const moved = shiftedPlots(plots, shifts);
-  const { rows } = exportRows(moved, shifts);
+  const { rows } = exportRows(moved, shifts, unit, crs);
   const features = moved.map((plot, index) => ({ type: "Feature", properties: rows[index], geometry: { type: "Polygon", coordinates: plot.rings } }));
   return JSON.stringify(
     {
@@ -49,13 +54,13 @@ export function geojsonText(plots: Plot[], shifts: PlotShift[], crs: Crs) {
   );
 }
 
-export function csvText(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) => ({ id: shift.id, rings: [] }))) {
-  const { names, rows } = exportRows(plots, shifts);
+export function csvText(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) => ({ id: shift.id, rings: [] })), unit: Unit = "m", crs?: Crs) {
+  const { names, rows } = exportRows(plots, shifts, unit, crs);
   return [names.map(csv).join(","), ...rows.map((row) => names.map((name) => csv(row[name])).join(","))].join("\n");
 }
 
-export async function xlsxBlob(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) => ({ id: shift.id, rings: [] }))) {
-  const { names, rows } = exportRows(plots, shifts);
+export async function xlsxBlob(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) => ({ id: shift.id, rings: [] })), unit: Unit = "m", crs?: Crs) {
+  const { names, rows } = exportRows(plots, shifts, unit, crs);
   const body = rows.map((row) => names.map((name) => row[name] ?? null));
   const zip = new JSZip();
   zip.file("[Content_Types].xml", contentTypes());
@@ -78,7 +83,7 @@ function csv(cell: unknown) {
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 
-export async function shapefileZip(plots: Plot[], shifts: PlotShift[], crs: Crs) {
+export async function shapefileZip(plots: Plot[], shifts: PlotShift[], crs: Crs, unit: Unit = "m") {
   const moved = shiftedPlots(plots, shifts);
   const byId = new Map(shifts.map((shift) => [shift.id, shift]));
   const records = moved.map((plot) => {
@@ -95,7 +100,7 @@ export async function shapefileZip(plots: Plot[], shifts: PlotShift[], crs: Crs)
   });
   const shp = writeShp(records.map((record) => record.ring));
   const shx = writeShx(records.map((record) => record.ring));
-  const dbf = writeDbf(exportRows(moved, shifts));
+  const dbf = writeDbf(exportRows(moved, shifts, unit, crs));
   const prj = crs.wkt || (crs.epsg ? `EPSG:${crs.epsg}` : "LOCAL_CS[\"Unknown\"]");
   const zip = new JSZip();
   zip.file("plots_recentered.shp", shp);
@@ -105,7 +110,7 @@ export async function shapefileZip(plots: Plot[], shifts: PlotShift[], crs: Crs)
   zip.file("plots_recentered.cpg", "UTF-8");
   // DBF limits field names to ten bytes and text values to 254 bytes.
   // Keep the full names and values alongside the shapefile.
-  zip.file("plots_recentered_attributes.csv", csvText(shifts, plots));
+  zip.file("plots_recentered_attributes.csv", csvText(shifts, plots, unit, crs));
   return zip.generateAsync({ type: "blob" });
 }
 
@@ -286,7 +291,7 @@ function workbookRels() {
 </Relationships>`;
 }
 
-export async function geopackageBlob(plots: Plot[], shifts: PlotShift[], crs: Crs) {
+export async function geopackageBlob(plots: Plot[], shifts: PlotShift[], crs: Crs, unit: Unit = "m") {
   const SQL = await loadSql();
   const db = new SQL.Database();
   const epsg = crs.epsg ?? 0;
@@ -305,7 +310,7 @@ export async function geopackageBlob(plots: Plot[], shifts: PlotShift[], crs: Cr
   db.run(`CREATE TABLE gpkg_geometry_columns (
     table_name TEXT, column_name TEXT, geometry_type_name TEXT, srs_id INTEGER, z TINYINT, m TINYINT)`);
   const moved = shiftedPlots(plots, shifts);
-  const attributes = exportRows(moved, shifts);
+  const attributes = exportRows(moved, shifts, unit, crs);
   const used = new Set(attributes.names.map((name) => name.toLowerCase()));
   const reserved = (base: string) => { let name = base; while (used.has(name.toLowerCase())) name = `parcel_${name}`; used.add(name.toLowerCase()); return name; };
   const fid = reserved("fid"), geom = reserved("geom");

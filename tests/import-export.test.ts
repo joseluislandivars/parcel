@@ -70,3 +70,24 @@ describe("boundary import and export", () => {
     expect(await zip.file("xl/workbook.xml")!.async("string")).toContain('name="Plots"');
   });
 });
+
+it("exports feet in every format while keeping native polygon coordinates", async () => {
+  const plots = [{ id: "A", rings: [[[1, 1], [4, 1], [4, 3], [1, 1]]] }] as import("@/lib/types").Plot[];
+  const shifts = [{ id: "A", row: 1, dx: 0.3048, dy: 0, shiftM: 0.3048, flag: "ok" }];
+  const crs = crsFromParts(32615, null);
+  const expected = { dx_ft: 1, dy_ft: 0, shift_ft: 1 };
+  const rec = JSON.parse(geojsonText(plots, shifts, crs, "ft")).features[0];
+  expect(rec.properties).toMatchObject(expected);
+  expect(rec.geometry.coordinates[0][0]).toEqual([1.3048, 1]);
+  expect(csvText(shifts, plots, "ft", crs)).toContain("dx_ft,dy_ft,shift_ft,flag\nA,1,1,0,1,ok");
+  const workbook = await JSZip.loadAsync(await (await xlsxBlob(shifts, plots, "ft", crs)).arrayBuffer());
+  expect(await workbook.file("xl/worksheets/sheet1.xml")!.async("string")).toContain("shift_ft");
+  for (const [name, blob] of [
+    ["plots.gpkg", await geopackageBlob(plots, shifts, crs, "ft")],
+    ["plots.zip", await shapefileZip(plots, shifts, crs, "ft")],
+  ] as const) {
+    const result = await parseBoundary(name, await blob.arrayBuffer());
+    expect(result.plots[0].properties).toMatchObject(expected);
+  }
+  expect(csvText([{ ...shifts[0], dx: 1 }], plots, "ft", { ...crs, unit: "ft" })).toContain("A,1,1,0,1,ok");
+});

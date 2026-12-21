@@ -2,7 +2,7 @@
 
 import { GeoJSONSource, type ImageSource, Map, ScaleControl, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
-import { useLocale, useT } from "@/components/locale";
+import { useT } from "@/components/locale";
 import { BASEMAPS, type BasemapId } from "@/components/map/basemaps";
 import { styleKeepingCamera } from "@/lib/map-style";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -27,7 +27,7 @@ function fieldPadding() {
   };
 }
 
-export function MapCanvas({
+export function MapCanvas({ metric,
   basemap,
   original,
   shifted,
@@ -36,6 +36,7 @@ export function MapCanvas({
   showOriginal,
   showShifted,
 }: {
+  metric: boolean;
   basemap: BasemapId;
   showOriginal: boolean;
   showShifted: boolean;
@@ -50,14 +51,13 @@ export function MapCanvas({
   const [fallbackZoom, setFallbackZoom] = useState(0);
   const mapRef = useRef<Map | null>(null);
   const scaleRef = useRef<ScaleControl | null>(null);
-  const locale = useLocale();
-  const localeRef = useRef(locale);
-  // Keep the latest locale available to the map setup effect without updating a ref during render.
-  useEffect(() => { localeRef.current = locale; }, [locale]);
+  const metricRef = useRef(metric);
+  // Keep the latest unit available to the map setup effect without updating a ref during render.
+  useEffect(() => { metricRef.current = metric; }, [metric]);
   const fitted = useRef<string>("");
   const dataRef = useRef({ original, shifted, image, showOriginal, showShifted });
   useEffect(() => { dataRef.current = { original, shifted, image, showOriginal, showShifted }; }, [original, shifted, image, showOriginal, showShifted]);
-  useEffect(() => { scaleRef.current?.setUnit(locale === "en" ? "imperial" : "metric"); }, [locale]);
+  useEffect(() => { scaleRef.current?.setUnit(metric ? "metric" : "imperial"); }, [metric]);
   const appliedBasemap = useRef(basemap);
   const rasterSettings = useRef<{ opacity: number; visibility: "visible" | "none" }>({ opacity: 1, visibility: "visible" });
 
@@ -78,7 +78,7 @@ export function MapCanvas({
       setFallback(true);
       return;
     }
-    const scale = new ScaleControl({ maxWidth: 120, unit: localeRef.current === "en" ? "imperial" : "metric" });
+    const scale = new ScaleControl({ maxWidth: 120, unit: metricRef.current ? "metric" : "imperial" });
     scaleRef.current = scale;
     map.addControl(scale, "bottom-left");
     map.on("style.load", () => applyData(map, dataRef.current, rasterSettings.current));
