@@ -13,6 +13,9 @@ try {
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.getByText("Running locally").waitFor();
   assert.equal(await button("Load sample field").count(), 0);
+  assert.equal(await page.locator(".brand-bar").getByText("Parcel", { exact: true }).count(), 1);
+  assert.equal(await page.locator(".brand-bar p").count(), 0);
+  assert.equal(await page.getByText("Re-center plot boundaries on the orthomosaic.").count(), 0);
   for (const lang of ["pt", "es", "en"]) {
     await page.locator(".brand-bar button").filter({ hasText: lang }).click();
     await page.waitForFunction((id) => document.documentElement.lang === id, lang);
@@ -76,13 +79,20 @@ try {
   await button("Clear").click();
   await page.getByText("mosaic.tif", { exact: true }).waitFor({ state: "hidden" });
   assert.equal(await button("Load sample field").count(), 0);
-  for (const width of [820, 375]) {
+  const headerHeights = [];
+  for (const width of [1280, 820, 375]) {
     await page.setViewportSize({ width, height: 760 });
     const sheet = await page.locator(".results-sheet").boundingBox();
     const bar = await page.locator(".brand-bar").boundingBox();
-    assert.ok(bar.x + bar.width <= sheet.x || bar.y + bar.height <= sheet.y);
+    const langSwitch = await page.locator(".brand-bar [role=group]").boundingBox();
+    headerHeights.push(bar.height);
+    assert.equal(await page.locator(".brand-bar p").count(), 0);
+    assert.ok(Math.abs(langSwitch.height - 32) < 1);
+    assert.ok(Math.abs((bar.y + bar.height / 2) - (langSwitch.y + langSwitch.height / 2)) < 2);
+    if (width !== 1280) assert.ok(bar.x + bar.width <= sheet.x || bar.y + bar.height <= sheet.y);
     assert.ok(await page.locator(".results-sheet").evaluate((el) => el.scrollWidth <= el.clientWidth));
   }
+  assert.ok(headerHeights.every((height) => Math.abs(height - headerHeights[0]) < 1));
   assert.deepEqual(errors, []);
   console.log("Sample field, cancellation, exports, languages and responsive controls passed.");
 } finally {
