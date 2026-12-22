@@ -40,7 +40,7 @@ const PARAM_FIELDS: { key: keyof Params; label: string; step: string }[] = [
 ];
 
 export function ParcelApp() {
-  const [unit, setUnit] = useState<Unit>("m");
+  const [unit, setUnit] = useState<Unit>("ft");
   const t = useT();
   useDocumentLanguage();
   const [boundaryFile, setBoundaryFile] = useState<File | null>(null);

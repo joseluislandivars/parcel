@@ -12,6 +12,10 @@ try {
   await page.goto(process.env.PARCEL_BASE_URL ?? "http://127.0.0.1:3847");
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.getByText("Running locally").waitFor();
+  const units = page.getByRole("combobox", { name: "Units", exact: true });
+  assert.equal(await units.inputValue(), "ft");
+  assert.deepEqual(await units.locator("option").allTextContents(), ["ft · ft² · acres", "m · m² · ha"]);
+  await units.selectOption("m");
   assert.equal(await button("Load sample field").count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Parcel", exact: true }).count(), 1);
   assert.equal(await page.locator(".language-pill p").count(), 0);
@@ -74,7 +78,6 @@ try {
   const advanced = page.locator("details").filter({ has: page.getByText("Advanced", { exact: true }) });
   assert.equal(await advanced.evaluate(node => node.open), false);
   await advanced.locator("summary").click();
-  const units = page.getByRole("combobox", { name: "Units", exact: true });
   const first = page.locator(".field input").first();
   const metres = await first.inputValue();
   assert.equal(await units.inputValue(), "m");

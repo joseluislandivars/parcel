@@ -25,7 +25,7 @@ export function subscribeLocale(listener: () => void) {
 
 /** English source text to Latin American Spanish. Product names stay as written. */
 export const ES: Record<string, string> = {
-  "Units": "Unidades", "Metric": "Métrico", "US customary": "Estadounidense",
+  "Units": "Unidades",
   "Median shift": "Desplazamiento mediano",
   "Mosaic preview unavailable. Check the file and its coordinates.": "No se puede mostrar el mosaico. Revisa el archivo y sus coordenadas.",
   "Mosaic preview": "Vista previa del mosaico",
@@ -195,7 +195,7 @@ export const ES: Record<string, string> = {
 };
 
 export const PT: Record<string, string> = {
-  "Units": "Unidades", "Metric": "Métrico", "US customary": "Americano",
+  "Units": "Unidades",
   "Median shift": "Deslocamento mediano",
   "Mosaic preview unavailable. Check the file and its coordinates.": "Prévia do mosaico indisponível. Confira o arquivo e as coordenadas.",
   "Mosaic preview": "Prévia do mosaico",

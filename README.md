@@ -24,7 +24,7 @@ Large mosaics without built-in previews appear in sections as they load. The map
 
 Choose **Align plots** to use the suggested values. Open **Advanced** to review or adjust them.
 
-Choose **Units** to use metres, square metres and hectares or feet, square feet and acres. Switch at any time to update settings, results and downloads. Parcel converts the shift distances and keeps map coordinates in their original projection.
+Measurements default to feet, square feet and acres. Choose **Units** to switch to metres, square metres and hectares. Switch at any time to update settings, results and downloads. Parcel converts the shift distances and keeps map coordinates in their original projection.
 
 ## Example output
 
