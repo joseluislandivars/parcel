@@ -61,7 +61,19 @@ Run `npm run dev` for development. For the Python comparison test, activate a Py
 
 Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not affiliated with or endorsed by Texas A&M AgriLife Research. [MIT license](LICENSE).
 
-The walkthrough uses a subset of the [PHENOWEX drone dataset](https://doi.org/10.5281/zenodo.23529043) from Athalassa, Cyprus, by Sajjad et al. (2026), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For this demonstration, we shifted a copy of the boundaries 25 cm north.
+## Research and sources
+
+### Papers and books
+
+- Fisher, R. A. (1936). [The use of multiple measurements in taxonomic problems](https://doi.org/10.1111/j.1469-1809.1936.tb02137.x). *Annals of Eugenics*, 7(2), 179–188.
+
+  **Plant classification.** Background on linear discriminant analysis. Parcel [classifies plant and soil pixels](lib/v3.ts) from color and texture. The row alignment and [shift checks](lib/shift-safety.ts) are Parcel’s own implementation.
+
+### Data and software
+
+- Sajjad, N., Kamilaris, A., Pallides, A., & Padubidri, C. (2026). [UAV-LiDAR dataset for high-throughput phenotyping of triticale and durum wheat genotypes in Athalassa, Cyprus (2024–2025)](https://doi.org/10.5281/zenodo.23529043). *Zenodo*, PHENOWEX dataset, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+  **Walkthrough.** Parcel uses a subset of the drone imagery and a copy of the boundaries shifted 25 cm north for the demonstration. The [12-plot sample](public/sample/) is a separate synthetic test with a different offset.
 
 ## How to cite
 
