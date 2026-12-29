@@ -68,8 +68,8 @@ export function MapCanvas({ metric,
       map = new Map({
       container: node.current,
       style: BASEMAPS[basemap],
-      center: [-97.5611, 27.7786],
-      zoom: 2,
+      center: [0, 20],
+      zoom: 1.6,
       attributionControl: { compact: true },
       });
     } catch {
