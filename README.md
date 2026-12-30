@@ -5,9 +5,13 @@ Parcel realigns plot boundaries on each drone orthomosaic for more accurate phen
 Run Parcel locally on a desktop or laptop. Processing large images uses your computer’s memory and CPU.
 
 
+## Map detail
+
+Pause after zooming in to see a sharper window on compatible 8-bit RGB GeoTIFFs. The app uses the available processor and memory hints to limit the window to 1,280–2,304 pixels per side. It reads only the needed region, using a suitable overview when available. If the source blocks are too large, the overview stays visible. Zoom in further or use a tiled GeoTIFF with overviews for very large mosaics. The detail layer is for viewing only and pauses during processing.
+
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.1.0/parcel-1.1.0.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
+[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.2.0/parcel-1.2.0.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
 
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 - **macOS** — In Finder, right-click the extracted folder, choose **Open in Terminal** and run the command below.
@@ -41,10 +45,12 @@ The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m
 
 ## How Parcel aligns plots
 
+Each worker reuses decoded imagery between rows of the same run, with up to 96 MiB of cached tiles across its input layers. Other arrays for alignment use additional memory. The row search computes only the valid correlation region and reuses its transform buffers. These are local implementation choices.
+
 1. **Load the layers.** Choose a zipped shapefile, GeoPackage, or GeoJSON, an RGB or multispectral orthomosaic, and a digital surface model (DSM). Use aligned GeoTIFFs in the same projected coordinate system. Parcel can reproject WGS84 GeoJSON. Check RGB band order and ground control first.
 2. **Estimate canopy height.** Parcel uses a supplied canopy height model (CHM) first. Otherwise it subtracts an aligned digital terrain model (DTM) from the DSM. If the DTM is missing or registration fails, it subtracts the local fifth percentile of surface height in a 3 m window.
 3. **[Fit the rows and plots](lib/v3.ts).** A linear discriminant uses color and texture to separate plants from alleys. Parcel combines standardized height and plant probability with NDVI and NDRE when the required bands are available. It moves each row together, then fits opposite plot edges along and across the row.
-4. **[Check the shifts](lib/shift-safety.ts).** Parcel limits extreme offsets and checks neighbors and overlaps. Review warnings and compare **Original** with **Re-centered** before using the results.
+4. **[Check the shifts](lib/shift-safety.ts).** Parcel limits the combined row and plot shift along the long axis to the chosen limit. It rejects jumps beyond half the plot length and moves that push a boundary farther outside the mosaic (mosaic_edge). It checks neighbors and overlaps. Touching plots may stay fixed because there is no free space between them. Review warnings and compare **Original** with **Re-centered** before using the results.
 
 **Row assignment.** Parcel respects supplied row and column numbers. When inferring rows, it limits how far a group of centers can spread across the field. If staggered centers would join several rows together, Parcel checks whether the columns have equal counts, consistent spacing and little drift. Only then does it match plots by their position within each column. Check inferred numbering before applying a row filter.
 
@@ -89,7 +95,7 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
 ## How to cite
 
-Jose L. Landivar Scott (2026). *Parcel* ([v1.1.0](https://github.com/joseluislandivars/parcel/releases/tag/v1.1.0)).
+Jose L. Landivar Scott (2026). *Parcel* ([v1.2.0](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.0)).
 
 ## Support
 

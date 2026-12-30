@@ -1,4 +1,5 @@
 "use client";
+import { watchDetail } from "@/lib/detail";
 
 import { GeoJSONSource, type ImageSource, Map, ScaleControl, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
@@ -10,6 +11,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 setWorkerUrl("/maplibre-gl-worker.mjs");
 
 export type MapImage = {
+  complete?: boolean;
   url: string;
   coordinates: [[number, number], [number, number], [number, number], [number, number]];
 };
@@ -27,7 +29,7 @@ function fieldPadding() {
   };
 }
 
-export function MapCanvas({ metric,
+export function MapCanvas({ detailFile, metric,
   basemap,
   original,
   shifted,
@@ -42,6 +44,7 @@ export function MapCanvas({ metric,
   showShifted: boolean;
   original: GeoJSON.FeatureCollection | null;
   shifted: GeoJSON.FeatureCollection | null;
+  detailFile: File | null;
   image: MapImage | null;
   zoom: { dir: 1 | -1; n: number } | null;
 }) {
@@ -156,6 +159,11 @@ export function MapCanvas({ metric,
     if (!mapRef.current) return;
     mapRef.current.zoomTo(mapRef.current.getZoom() + zoom.dir, { duration: 200 });
   }, [zoom, fallback]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && image && detailFile) return watchDetail(map, detailFile, image.coordinates, "ortho");
+  }, [image, detailFile]);
 
   return fallback ? <FallbackMap original={original} shifted={shifted} image={image} zoom={fallbackZoom} showOriginal={showOriginal} showShifted={showShifted} /> : <div ref={node} className="map-root" style={{ position: "absolute", inset: 0 }} />;
 }

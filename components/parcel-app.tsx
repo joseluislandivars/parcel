@@ -252,7 +252,7 @@ export function ParcelApp() {
           canvas.toBlob((blob) => {
             if (!current || previewSessionRef.current !== session || ticket !== frame) return;
             if (!blob) return fail();
-            setInputImage({ url: URL.createObjectURL(blob), coordinates });
+            setInputImage({ url: URL.createObjectURL(blob), coordinates, complete: percent === 100 });
             previewStatusRef.current?.set(percent === 100 ? null : percent);
             if (percent === 100) {
               previewDoneRef.current = true;
@@ -362,7 +362,7 @@ export function ParcelApp() {
   return (
     <main className="relative h-dvh">
       <Toaster theme="light" position="top-center" />
-      <MapCanvas metric={unit === "m"} basemap={basemap} original={original} shifted={shifted} showOriginal={showOriginal} showShifted={showShifted} image={image} zoom={zoom} />
+      <MapCanvas metric={unit === "m"} basemap={basemap} original={original} shifted={shifted} showOriginal={showOriginal} showShifted={showShifted} image={image} detailFile={!running && inputImage?.complete && bandInfo?.kind !== "multi" ? rgbFile : null} zoom={zoom} />
       <div className="map-chrome">
         <div className="language-pill glass pointer-events-auto w-fit rounded-full p-[5px]">
           <LanguageToggle className="bg-transparent" />

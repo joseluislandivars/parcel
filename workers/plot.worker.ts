@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 import { GridTooLargeError } from "@/lib/grid";
-import { runChunk, type ChunkRequest } from "@/lib/chunk";
+import { rowSessions, runChunk, type ChunkRequest } from "@/lib/chunk";
 
+const session = rowSessions();
 self.onmessage = async (event: MessageEvent<{ id: number; request: ChunkRequest }>) => {
   const { id, request } = event.data;
   try {
@@ -9,6 +10,7 @@ self.onmessage = async (event: MessageEvent<{ id: number; request: ChunkRequest 
       request,
       (label) => self.postMessage({ type: "phase", id, label }),
       (done) => self.postMessage({ type: "plot", id, done }),
+      session,
     );
     self.postMessage({ type: "result", id, result });
   } catch (error) {

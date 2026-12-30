@@ -1,6 +1,6 @@
 import { parseBoundary, reprojectGeoJson, type BoundaryFile } from "@/lib/boundary";
 import { assertLayers, parseRows } from "@/lib/checks";
-import { orthoRequest, runChunk, sampleFieldRgb, snappedGrid, type ChunkRequest, type ChunkResult } from "@/lib/chunk";
+import { orthoRequest, rowSessions, runChunk, sampleFieldRgb, snappedGrid, type ChunkRequest, type ChunkResult } from "@/lib/chunk";
 import { measureGrid } from "@/lib/grid";
 export { makeGrid } from "@/lib/grid";
 import { metresPerUnit } from "@/lib/crs";
@@ -98,15 +98,16 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
       } satisfies ChunkRequest,
     }));
   progress(28, "Reading the orthomosaic");
+  const session = rowSessions();
   const chunks = await mapPlotJobs<ChunkRequest, ChunkResult>({
     jobs,
     createWorker: plotWorkerCount() > 1 ? createPlotWorker : null,
     onProgress: progress,
-    run: (request, onPhase, onPlot) => runChunk(request, onPhase, (done) => onPlot(done)),
+    run: (request, onPhase, onPlot) => runChunk(request, onPhase, (done) => onPlot(done), session),
   });
   const proposed = new Map(chunks.flatMap((chunk) => chunk.shifts.map((shift) => [shift.id, shift] as const)));
   const ordered = selected.filter((plot) => proposed.has(plot.id)).map((plot) => proposed.get(plot.id)!);
-  const shifts = protectPlotShifts(plots, ordered, input.params, scale);
+  const shifts = protectPlotShifts(plots, ordered, input.params, scale, rgbInfo);
   if (rows && shifts.every((shift) => shift.flag === "skipped")) throw new ParcelError("None of those rows are in this boundary.");
   const method = dominantMethod(chunks);
   const alley = median(chunks.map((chunk) => chunk.alleyMedian));
@@ -119,7 +120,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     width: Math.max(2, Math.ceil(frame.width / scaleDown)),
     height: Math.max(2, Math.ceil(frame.height / scaleDown)),
   };
-  const rgb = await sampleFieldRgb(input.rgb, ortho.multi, ortho.bands, previewGrid);
+  const rgb = await sampleFieldRgb(input.rgb, ortho.multi, ortho.bands, previewGrid, undefined, await session("rgb", input.rgb));
   progress(100, "Done");
   return {
     boundary: { ...boundary, plots },

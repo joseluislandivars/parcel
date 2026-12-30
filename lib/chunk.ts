@@ -56,10 +56,28 @@ export async function sampleFieldRgb(rgb: Blob, multi: boolean, bands: BandRoles
   ] as [Uint8Array, Uint8Array, Uint8Array];
 }
 
+// One pool belongs to one field run. Each worker handles its jobs serially,
+// so adjacent rows can reuse decoded tiles without transferring raster arrays.
+type Layer = "rgb" | "dsm" | "chm" | "dtm";
+export function rowSessions() {
+  const sessions = new Map<Layer, Promise<RasterSession>>();
+  return (layer: Layer, blob: Blob) => {
+    let session = sessions.get(layer);
+    if (!session) {
+      // At most 96 MiB of retained tiles per worker across all four layers.
+      const mib = layer === "rgb" ? 40 : layer === "dsm" ? 24 : 16;
+      session = openRaster(blob, mib * 1024 * 1024);
+      sessions.set(layer, session);
+    }
+    return session;
+  };
+}
+
 export async function runChunk(
   request: ChunkRequest,
   onPhase?: (label: string) => void,
   onPlot?: (done: number, total: number) => void,
+  session = rowSessions(),
 ): Promise<ChunkResult> {
   const wanted = new Set(request.rows);
   const targets = request.plots.filter((plot) => wanted.has(plot.row ?? 1));
@@ -67,7 +85,7 @@ export async function runChunk(
   const grid = snappedGrid(targets, request.frame, margin, request.metrePerUnit);
   const regions = plotRegions(targets, margin);
   onPhase?.("Reading the orthomosaic");
-  const rgbSession = await openRaster(request.rgb);
+  const rgbSession = await session("rgb", request.rgb);
   const roles = request.bands;
   let rgb: [Uint8Array, Uint8Array, Uint8Array];
   let spectral: { nir: Float32Array; red: Float32Array; rededge: Float32Array | null } | null = null;
@@ -95,13 +113,13 @@ export async function runChunk(
     }
   }
   onPhase?.("Reading the DSM");
-  const dsm = ((await sampleRaster(request.dsm, grid, [0], false, { regions })) as Float32Array[])[0];
+  const dsm = ((await sampleRaster(request.dsm, grid, [0], false, { regions, session: await session("dsm", request.dsm) })) as Float32Array[])[0];
   let dtm: Float32Array | null = null;
   if (request.dtm) {
     onPhase?.("Reading the DTM");
-    dtm = ((await sampleRaster(request.dtm, grid, [0], false, { regions })) as Float32Array[])[0];
+    dtm = ((await sampleRaster(request.dtm, grid, [0], false, { regions, session: await session("dtm", request.dtm) })) as Float32Array[])[0];
   }
-  const chm = request.chm ? ((await sampleRaster(request.chm, grid, [0], false, { regions })) as Float32Array[])[0] : null;
+  const chm = request.chm ? ((await sampleRaster(request.chm, grid, [0], false, { regions, session: await session("chm", request.chm) })) as Float32Array[])[0] : null;
   const fitted = recenterField({
     plots: request.plots,
     rgb,

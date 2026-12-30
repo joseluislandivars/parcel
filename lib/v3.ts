@@ -283,7 +283,11 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
   const proba = ldaPlantProbability(plant, soil);
   const Pp = new Float64Array(n);
   Pp.fill(NaN);
-  for (let i = 0; i < n; i++) if (valid[i]) Pp[i] = proba(standardize(i));
+  const sample = [0, 0, 0, 0];
+  for (let i = 0; i < n; i++) if (valid[i]) {
+    for (let d = 0; d < 4; d++) sample[d] = (Number.isFinite(feats[d][i]) ? feats[d][i] - mu[d] : 0) / sd[d];
+    Pp[i] = proba(sample);
+  }
   const zChm = zscoreMasked(chm, valid);
   const zPp = zscoreMasked(Pp, valid);
   const indices = spectral ? [spectral.red, ...(spectral.rededge ? [spectral.rededge] : [])].map((band) => {
@@ -291,14 +295,18 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
     return zscoreMasked(index, valid);
   }) : [];
   const f = new Float64Array(n);
-  const finite: number[] = [];
+  let missing = false;
   for (let i = 0; i < n; i++) {
     const value = zChm[i] + 0.5 * zPp[i] + indices.reduce((sum, index) => sum + (Number.isFinite(index[i]) ? 0.25 * index[i] : 0), 0);
     f[i] = Number.isFinite(value) ? value : NaN;
-    if (Number.isFinite(f[i])) finite.push(f[i]);
+    if (!Number.isFinite(value)) missing = true;
   }
-  const fillF = median(finite);
-  for (let i = 0; i < n; i++) if (!Number.isFinite(f[i])) f[i] = fillF;
+  if (missing) {
+    const sorted = f.filter(Number.isFinite).sort();
+    const mid = sorted.length >> 1;
+    const fill = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    for (let i = 0; i < n; i++) if (!Number.isFinite(f[i])) f[i] = fill;
+  }
   const smooth = gaussianFilter(f, H, W, 0.05 / res);
   let meanF = 0;
   for (let i = 0; i < n; i++) meanF += smooth[i];
@@ -313,7 +321,7 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
 
 function labelPlots(plots: Plot[], grid: Grid) {
   const lab = new Uint8Array(grid.width * grid.height);
-  const prepared = plots.map((plot) => ({ plot, box: boundsOf([plot]), edges: plot.rings[0].slice(0, -1).map((point, index) => [point, plot.rings[0][index + 1]] as const) }));
+  const prepared = plots.map((plot) => ({ plot, center: centroid(plot), box: boundsOf([plot]), edges: plot.rings[0].slice(0, -1).map((point, index) => [point, plot.rings[0][index + 1]] as const) }));
   const cell = 1;
   const bins = new Map<number, Map<number, number[]>>();
   const add = (ix: number, iy: number, index: number) => {
@@ -338,20 +346,20 @@ function labelPlots(plots: Plot[], grid: Grid) {
       const x = grid.originX + (col + 0.5) * grid.res;
       const nearby = bins.get(Math.floor(x / cell))?.get(iy);
       if (!nearby) continue;
-      let owner: Plot | null = null;
+      let owner: (typeof prepared)[number] | null = null;
       for (const index of nearby) {
         const item = prepared[index];
         if (x < item.box.minX || x > item.box.maxX || y < item.box.minY || y > item.box.maxY) continue;
         if (pointInRing(x, y, item.plot.rings[0])) {
-          owner = item.plot;
+          owner = item;
           break;
         }
       }
       if (owner) {
-        const c = centroid(owner);
+        const c = owner.center;
         const ox = c.x + (x - c.x) / 0.6;
         const oy = c.y + (y - c.y) / 0.6;
-        if (pointInRing(ox, oy, owner.rings[0])) lab[row * grid.width + col] = 1;
+        if (pointInRing(ox, oy, owner.plot.rings[0])) lab[row * grid.width + col] = 1;
       } else {
         let dist = Infinity;
         for (const index of nearby) {
@@ -497,33 +505,44 @@ function rowShift(f: Float64Array, plots: Plot[], grid: Grid, search: number, ri
   const by0 = bounds.minY - ring - grid.res;
   const h = Math.ceil((by1 - by0) / grid.res);
   const w = Math.ceil((bx1 - bx0) / grid.res);
-  const kernel = templateKernel(plots, bx0, by1, h, w, grid.res, ring);
   const c0 = Math.round((bx0 - grid.originX) / grid.res) - n;
   const r0 = Math.round((grid.originY - by1) / grid.res) - n;
   if (r0 < 0 || c0 < 0 || r0 + h + 2 * n > grid.height || c0 + w + 2 * n > grid.width) return { dx: 0, dy: 0 };
+  const kernel = templateKernel(plots, bx0, by1, h, w, grid.res, ring);
   const window = crop(f, grid.width, r0, c0, h + 2 * n, w + 2 * n);
   const corr = correlateValid(window, h + 2 * n, w + 2 * n, kernel, h, w);
   return subpix(corr, 2 * n + 1, 2 * n + 1, grid.res, limits);
 }
 
 function templateKernel(plots: Plot[], originX: number, originY: number, h: number, w: number, res: number, ring: number) {
-  const kin = new Float64Array(h * w);
-  const kr = new Float64Array(h * w);
-  const edges = plots.flatMap((plot) => plot.rings[0].slice(0, -1).map((point, index) => [point, plot.rings[0][index + 1]] as const));
-  for (let row = 0; row < h; row++) {
-    const y = originY - (row + 0.5) * res;
-    for (let col = 0; col < w; col++) {
-      const x = originX + (col + 0.5) * res;
-      const inside = plots.some((plot) => pointInRing(x, y, plot.rings[0]));
-      const i = row * w + col;
-      if (inside) kin[i] = 1;
-      else if (distanceToEdges(x, y, edges) <= ring) kr[i] = 1;
+  // Rasterize only each plot's expanded bounds. Interiors take precedence
+  // over rings, even when two plots touch. Normalize the union just once.
+  const out = new Float64Array(h * w);
+  for (const plot of plots) {
+    const box = boundsOf([plot]);
+    const outline = plot.rings[0];
+    const edges = outline.slice(0, -1).map((point, i) => [point, outline[i + 1]] as const);
+    const left = Math.max(0, Math.floor((box.minX - ring - originX) / res));
+    const right = Math.min(w, Math.ceil((box.maxX + ring - originX) / res));
+    const top = Math.max(0, Math.floor((originY - box.maxY - ring) / res));
+    const bottom = Math.min(h, Math.ceil((originY - box.minY + ring) / res));
+    for (let row = top; row < bottom; row++) {
+      const y = originY - (row + 0.5) * res;
+      for (let col = left; col < right; col++) {
+        const i = row * w + col;
+        if (out[i] === 1) continue;
+        const x = originX + (col + 0.5) * res;
+        if (pointInRing(x, y, outline)) out[i] = 1;
+        else if (!out[i] && distanceToEdges(x, y, edges) <= ring) out[i] = -1;
+      }
     }
   }
-  const ks = sum(kin) || 1;
-  const rs = sum(kr) || 1;
-  const out = new Float64Array(h * w);
-  for (let i = 0; i < out.length; i++) out[i] = kin[i] / ks - kr[i] / rs;
+  let inside = 0, outside = 0;
+  for (const v of out) {
+    if (v > 0) inside++;
+    if (v < 0) outside++;
+  }
+  for (let i = 0; i < out.length; i++) out[i] = out[i] > 0 ? 1 / inside : out[i] < 0 ? -1 / outside : 0;
   return out;
 }
 
@@ -547,7 +566,9 @@ function subpix(m: Float64Array, h: number, w: number, res: number, limits: Retu
   const n = (h - 1) >> 1;
   const par = (a: number, b: number, c: number) => {
     const d = a - 2 * b + c;
-    return d >= 0 ? 0 : (0.5 * (a - c)) / d;
+    // The constrained maximum can border a stronger, excluded sample.
+    // Only interpolate an actual local peak within its pixel.
+    return b < a || b < c || d >= 0 ? 0 : (0.5 * (a - c)) / d;
   };
   const oy = iy > 0 && iy < h - 1 ? par(m[(iy - 1) * w + ix], m[iy * w + ix], m[(iy + 1) * w + ix]) : 0;
   const ox = ix > 0 && ix < w - 1 ? par(m[iy * w + ix - 1], m[iy * w + ix], m[iy * w + ix + 1]) : 0;
@@ -1004,14 +1025,22 @@ function ldaPlantProbability(plant: number[][], soil: number[][]) {
   const priors = [soil.length / n, plant.length / n];
   const means = [meanVec(soil), meanVec(plant)];
   const xbar = means[0].map((value, index) => priors[0] * value + priors[1] * means[1][index]);
-  const centered: number[][] = [];
-  for (const row of soil) centered.push(row.map((value, index) => value - means[0][index]));
-  for (const row of plant) centered.push(row.map((value, index) => value - means[1][index]));
+  // Training samples are private to this fit. Center and scale them
+  // in place so we never hold three copies of the training matrix.
+  const classes = [soil, plant];
   const std = [0, 0, 0, 0];
-  for (const row of centered) for (let d = 0; d < 4; d++) std[d] += row[d] * row[d];
+  for (let c = 0; c < classes.length; c++) {
+    for (const row of classes[c]) for (let d = 0; d < 4; d++) {
+      row[d] -= means[c][d];
+      std[d] += row[d] * row[d];
+    }
+  }
+  const scale = Math.sqrt(1 / n);
   for (let d = 0; d < 4; d++) std[d] = Math.sqrt(std[d] / n) || 1;
-  const scaled = centered.map((row) => row.map((value, d) => Math.sqrt(1 / n) * (value / std[d])));
-  const { S, Vt } = svdRows(scaled);
+  for (const rows of classes) for (const row of rows) {
+    for (let d = 0; d < 4; d++) row[d] = scale * (row[d] / std[d]);
+  }
+  const { S, Vt } = svdRows(soil.concat(plant));
   const tol = 1e-4;
   const rank = S.filter((value) => value > tol).length || 1;
   const scalings = Array.from({ length: 4 }, () => Array(rank).fill(0));
@@ -1178,8 +1207,8 @@ export function phaseCrossCorrelation(A: { re: Float64Array }, B: { re: Float64A
   return { dy: sy, dx: sx, err };
 }
 
-function fft2(src: Float64Array, h: number, w: number) {
-  const re = src.slice();
+function fft2(src: Float64Array, h: number, w: number, inPlace = false) {
+  const re = inPlace ? src : src.slice();
   const im = new Float64Array(src.length);
   for (let y = 0; y < h; y++) dft1(re.subarray(y * w, y * w + w), im.subarray(y * w, y * w + w), false);
   const colRe = new Float64Array(h);
@@ -1198,9 +1227,9 @@ function fft2(src: Float64Array, h: number, w: number) {
   return { re, im };
 }
 
-function ifft2(reIn: Float64Array, imIn: Float64Array, h: number, w: number) {
-  const re = reIn.slice();
-  const im = imIn.slice();
+function ifft2(reIn: Float64Array, imIn: Float64Array, h: number, w: number, inPlace = false) {
+  const re = inPlace ? reIn : reIn.slice();
+  const im = inPlace ? imIn : imIn.slice();
   for (let y = 0; y < h; y++) dft1(re.subarray(y * w, y * w + w), im.subarray(y * w, y * w + w), true);
   const colRe = new Float64Array(h);
   const colIm = new Float64Array(h);
@@ -1393,21 +1422,22 @@ function sampleLinear(src: Float64Array, h: number, w: number, row: number, col:
 function correlateValid(a: Float64Array, ah: number, aw: number, k: Float64Array, kh: number, kw: number) {
   const oh = ah - kh + 1;
   const ow = aw - kw + 1;
-  const fh = nextPow2(ah + kh - 1);
-  const fw = nextPow2(aw + kw - 1);
+  // Only valid shifts are read. At the last shift the kernel ends
+  // exactly at the image boundary, so circular wrap cannot contribute.
+  const fh = nextPow2(ah);
+  const fw = nextPow2(aw);
   const image = new Float64Array(fh * fw);
   const kernel = new Float64Array(fh * fw);
   for (let y = 0; y < ah; y++) image.set(a.subarray(y * aw, y * aw + aw), y * fw);
   for (let y = 0; y < kh; y++) kernel.set(k.subarray(y * kw, y * kw + kw), y * fw);
-  const left = fft2(image, fh, fw);
-  const right = fft2(kernel, fh, fw);
-  const prodRe = new Float64Array(fh * fw);
-  const prodIm = new Float64Array(fh * fw);
-  for (let i = 0; i < prodRe.length; i++) {
-    prodRe[i] = left.re[i] * right.re[i] + left.im[i] * right.im[i];
-    prodIm[i] = left.im[i] * right.re[i] - left.re[i] * right.im[i];
+  const left = fft2(image, fh, fw, true);
+  const right = fft2(kernel, fh, fw, true);
+  for (let i = 0; i < left.re.length; i++) {
+    const r = left.re[i], s = left.im[i];
+    left.re[i] = r * right.re[i] + s * right.im[i];
+    left.im[i] = s * right.re[i] - r * right.im[i];
   }
-  const corr = ifft2(prodRe, prodIm, fh, fw);
+  const corr = ifft2(left.re, left.im, fh, fw, true);
   const out = new Float64Array(oh * ow);
   for (let y = 0; y < oh; y++) {
     for (let x = 0; x < ow; x++) out[y * ow + x] = corr.re[y * fw + x];

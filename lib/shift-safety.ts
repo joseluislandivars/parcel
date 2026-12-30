@@ -60,17 +60,20 @@ export function acrossLimits(plot: Plot, allPlots: Plot[], clamp: number): { axi
 }
 
 /** Apply constraints to total shifts, including the row-level search, in source CRS units. */
-export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampV" | "nbTol">, metresPerUnit = 1): PlotShift[] {
-  const shifts = proposed.map((shift) => ({ ...shift }));
+export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampU" | "clampV" | "nbTol">, metresPerUnit = 1, extent?: { minX: number; minY: number; maxX: number; maxY: number }): PlotShift[] {
+  const shifts = proposed.map((shift) => ({ ...shift, flag: [...new Set(shift.flag.split(";"))].join(";") }));
   const byId = new Map(shifts.map((shift) => [shift.id, shift]));
   const plotById = new Map(plots.map((plot) => [plot.id, plot]));
+  const limits = new Map<string, ReturnType<typeof acrossLimits>>();
   const setAcross = (s: PlotShift, axis: Axis, value: number) => {
     const before = s.dx * axis.vx + s.dy * axis.vy;
     s.dx += (value - before) * axis.vx; s.dy += (value - before) * axis.vy;
   };
   for (const shift of shifts) {
     const plot = plotById.get(shift.id); if (!plot) continue;
-    const { axis, negative, positive } = acrossLimits(plot, plots, params.clampV / metresPerUnit);
+    const limit = acrossLimits(plot, plots, params.clampV / metresPerUnit);
+    limits.set(plot.id, limit);
+    const { axis, negative, positive } = limit;
     const v = shift.dx * axis.vx + shift.dy * axis.vy;
     const limited = Math.max(-negative, Math.min(positive, v));
     if (Math.abs(v - limited) > 1e-10) { setAcross(shift, axis, limited); flag(shift, "v_clamped"); }
@@ -89,10 +92,36 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
   // A row median can exceed an individual plot's safe gap; enforce its own limit again.
   for (const shift of shifts) {
     const plot = plotById.get(shift.id); if (!plot) continue;
-    const { axis, negative, positive } = acrossLimits(plot, plots, params.clampV / metresPerUnit);
+    const { axis, negative, positive } = limits.get(plot.id)!;
     const value = shift.dx * axis.vx + shift.dy * axis.vy;
     const limited = Math.max(-negative, Math.min(positive, value));
     if (Math.abs(value - limited) > 1e-10) { setAcross(shift, axis, limited); flag(shift, "v_clamped"); }
+  }
+  // The initial row translation and the edge fit both contribute to the
+  // final displacement. A local fit limit alone cannot bound their sum.
+  for (const shift of shifts) {
+    const plot = plotById.get(shift.id);
+    if (!plot) continue;
+    const axis = axes(plot);
+    const own = box(plot, axis);
+    const along = shift.dx * axis.ux + shift.dy * axis.uy;
+    const maxAlong = Math.min(params.clampU / metresPerUnit, (own.maxU - own.minU) / 2);
+    if (!Number.isFinite(along) || Math.abs(along) > (own.maxU - own.minU) / 2) {
+      // A jump to a different plot is not a usable direction estimate.
+      shift.dx = shift.dy = 0;
+      flag(shift, "u_clamped");
+    } else if (Math.abs(along) > maxAlong + 1e-10) {
+      const correction = Math.sign(along) * maxAlong - along;
+      shift.dx += correction * axis.ux;
+      shift.dy += correction * axis.uy;
+      flag(shift, "u_clamped");
+    }
+    if (extent && plot.rings[0].some(([x, y]) =>
+      x + shift.dx < Math.min(x, extent.minX) || x + shift.dx > Math.max(x, extent.maxX) ||
+      y + shift.dy < Math.min(y, extent.minY) || y + shift.dy > Math.max(y, extent.maxY))) {
+      shift.dx = shift.dy = 0;
+      flag(shift, "mosaic_edge");
+    }
   }
   // Reject a move that creates box overlap beyond a numerical tolerance.
   // Restart after a rejection because restoring an original can affect another proposal.

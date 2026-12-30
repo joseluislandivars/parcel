@@ -141,6 +141,7 @@ export function chooseOverview<T extends { resX: number; resY: number }>(images:
 type CachedTile = { width: number; height: number; planes: ArrayLike<number>[]; bytes: number };
 
 type TileCache = {
+  limit: number;
   bytes: number;
   map: Map<string, CachedTile>;
   order: string[];
@@ -151,8 +152,8 @@ export type RasterSession = {
   cache: TileCache;
 };
 
-export async function openRaster(blob: Blob): Promise<RasterSession> {
-  return { images: await imagesOf(blob), cache: { bytes: 0, map: new Map(), order: [] } };
+export async function openRaster(blob: Blob, limit = TILE_CACHE_BYTES): Promise<RasterSession> {
+  return { images: await imagesOf(blob), cache: { limit, bytes: 0, map: new Map(), order: [] } };
 }
 
 function touchTile(cache: TileCache, key: string) {
@@ -162,7 +163,7 @@ function touchTile(cache: TileCache, key: string) {
 }
 
 function evictTiles(cache: TileCache) {
-  while (cache.bytes > TILE_CACHE_BYTES && cache.order.length) {
+  while (cache.bytes > cache.limit && cache.order.length) {
     const key = cache.order.shift();
     if (!key) break;
     const tile = cache.map.get(key);
@@ -195,7 +196,7 @@ async function cachedTile(session: RasterSession, image: SourceImage, index: num
   const planes = Array.from({ length: sampleCount }, (_, sample) => raw[sample] ?? raw[0]);
   const bytes = planes.reduce((sum, plane) => sum + (plane instanceof ArrayBuffer ? plane.byteLength : (plane as { byteLength?: number }).byteLength ?? plane.length * 4), 0);
   const tile = { width: c1 - c0, height: r1 - r0, planes, bytes };
-  if (bytes <= TILE_CACHE_BYTES) {
+  if (bytes <= session.cache.limit) {
     session.cache.map.set(key, tile);
     session.cache.bytes += bytes;
     touchTile(session.cache, key);
