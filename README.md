@@ -7,7 +7,7 @@ Run Parcel locally on a desktop or laptop. Processing large images uses your com
 
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/main.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
+[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.1.0/parcel-1.1.0.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
 
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 - **macOS** — In Finder, right-click the extracted folder, choose **Open in Terminal** and run the command below.
@@ -46,6 +46,10 @@ The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m
 3. **[Fit the rows and plots](lib/v3.ts).** A linear discriminant uses color and texture to separate plants from alleys. Parcel combines standardized height and plant probability with NDVI and NDRE when the required bands are available. It moves each row together, then fits opposite plot edges along and across the row.
 4. **[Check the shifts](lib/shift-safety.ts).** Parcel limits extreme offsets and checks neighbors and overlaps. Review warnings and compare **Original** with **Re-centered** before using the results.
 
+**Row assignment.** Parcel respects supplied row and column numbers. When inferring rows, it limits how far a group of centers can spread across the field. If staggered centers would join several rows together, Parcel checks whether the columns have equal counts, consistent spacing and little drift. Only then does it match plots by their position within each column. Check inferred numbering before applying a row filter.
+
+**Local processing.** Parcel fits independent rows with up to six workers. The number depends on estimated grid size, processors and available browser hardware information. Failed helpers can retry a row, with a serial fallback. Registration uses the full analysis tile even when its side length is not a power of two. It refines the correlation peak to a tenth of a pixel in both directions. Actual accuracy depends on image alignment and terrain detail.
+
 For a large trial, enter a few **Rows** such as `1-4, 8` first. Leave the box empty for the full field. Export the adjusted polygons as a zipped shapefile, GeoPackage, or GeoJSON. The CSV and Excel files report `dx` and `dy` in the working coordinate system and `shift_m` in meters.
 
 <details>
@@ -65,6 +69,14 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
 ### Papers and books
 
+- Bluestein, L. (1970). [A linear filtering approach to the computation of discrete Fourier transform](https://doi.org/10.1109/TAU.1970.1162132). *IEEE Transactions on Audio and Electroacoustics*, 18(4), 451–455.
+
+  **DTM registration.** Parcel uses chirp convolution to compute a fast transform for arbitrary tile sizes while keeping the original sampling grid.
+
+- Guizar-Sicairos, M., Thurman, S. T., & Fienup, J. R. (2008). [Efficient subpixel image registration algorithms](https://doi.org/10.1364/OL.33.000156). *Optics Letters*, 33(2), 156–158.
+
+  **Subpixel shifts.** Parcel evaluates a local upsampled transform around the correlation peak. Tile placement, acceptance checks and the elevation plane fit are local choices.
+
 - Fisher, R. A. (1936). [The use of multiple measurements in taxonomic problems](https://doi.org/10.1111/j.1469-1809.1936.tb02137.x). *Annals of Eugenics*, 7(2), 179–188.
 
   **Plant classification.** Background on linear discriminant analysis. Parcel [classifies plant and soil pixels](lib/v3.ts) from color and texture. The row alignment and [shift checks](lib/shift-safety.ts) are Parcel’s own implementation.
@@ -77,7 +89,7 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
 ## How to cite
 
-Jose L. Landivar Scott (2026). *Parcel* ([v1.0.0](https://github.com/joseluislandivars/parcel/releases/tag/v1.0.0)).
+Jose L. Landivar Scott (2026). *Parcel* ([v1.1.0](https://github.com/joseluislandivars/parcel/releases/tag/v1.1.0)).
 
 ## Support
 

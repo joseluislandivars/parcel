@@ -234,19 +234,63 @@ export function groupRows(plots: Plot[]) {
   const threshold = Math.max(medianSpan * 0.55, 1e-3);
   const order = plots.map((_, index) => index).sort((a, b) => acrossOf(plots[a]) - acrossOf(plots[b]));
   const rows: { row: number; indexes: number[] }[] = [];
+  const across = plots.map(acrossOf);
   let current: number[] = [];
-  let prev = 0;
+  let chained = false;
   for (const index of order) {
-    const value = acrossOf(plots[index]);
-    if (current.length && value - prev > threshold) {
-      rows.push({ row: rows.length + 1, indexes: current });
-      current = [];
+    // Comparing only consecutive centers can chain a whole staggered
+    // field into one row. Also bound each group's total spread.
+    if (current.length) {
+      const adjacent = across[index] - across[current[current.length - 1]];
+      const spread = across[index] - across[current[0]];
+      if (adjacent > threshold || spread > medianSpan) {
+        if (adjacent <= threshold) chained = true;
+        rows.push({ row: rows.length + 1, indexes: current });
+        current = [];
+      }
     }
     current.push(index);
-    prev = value;
   }
   if (current.length) rows.push({ row: rows.length + 1, indexes: current });
-  return rows;
+  if (!chained) return rows;
+
+  // In complete rectangular trials the centers can drift by a row
+  // across the field. Match ranks only if every column has the same
+  // count, distinct neighbors and a small cross-field displacement.
+  const along = plots.map(plot => {
+    const c = centroid(plot);
+    return c.x * Math.cos(angle) + c.y * Math.sin(angle);
+  });
+  const lengths = plots.map(plot => {
+    const xs = plot.rings[0].map(([x,y]) => x * Math.cos(angle) + y * Math.sin(angle));
+    return Math.max(...xs) - Math.min(...xs);
+  }).sort((a,b) => a-b);
+  const tolerance = lengths[Math.floor(lengths.length / 2)] * 0.5;
+  const columns: number[][] = [];
+  for (const index of order.slice().sort((a,b) => along[a] - along[b])) {
+    const last = columns[columns.length - 1];
+    if (!last || along[index] - along[last[0]] > tolerance) columns.push([index]);
+    else last.push(index);
+  }
+  const height = columns[0].length;
+  if (height < 3 || columns.length < 2) return rows;
+  for (const column of columns) {
+    if (column.length !== height) return rows;
+    column.sort((a,b) => across[a] - across[b]);
+    for (let i = 1; i < height; i++) {
+      const delta = across[column[i]] - across[column[i-1]];
+      if (delta < threshold || delta > 1.6 * medianSpan) return rows;
+    }
+  }
+  const aligned = Array.from({length: height}, (_,i) => ({
+    row: i+1, indexes: columns.map(column => column[i]),
+  }));
+  for (const group of aligned) {
+    const centers = group.indexes.map(i => across[i]);
+    if (Math.max(...centers) - Math.min(...centers) > 1.5 * medianSpan) return rows;
+  }
+  return aligned;
+
 }
 
 export function closed(ring: Ring) {

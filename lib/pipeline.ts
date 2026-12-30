@@ -1,6 +1,6 @@
 import { parseBoundary, reprojectGeoJson, type BoundaryFile } from "@/lib/boundary";
 import { assertLayers, parseRows } from "@/lib/checks";
-import { orthoRequest, runChunk, sampleFieldRgb, type ChunkRequest, type ChunkResult } from "@/lib/chunk";
+import { orthoRequest, runChunk, sampleFieldRgb, snappedGrid, type ChunkRequest, type ChunkResult } from "@/lib/chunk";
 import { measureGrid } from "@/lib/grid";
 export { makeGrid } from "@/lib/grid";
 import { metresPerUnit } from "@/lib/crs";
@@ -9,7 +9,7 @@ import { readRasterInfo, type RasterInfo } from "@/lib/raster";
 import { runWarnings } from "@/lib/recenter";
 import { mapPlotJobs, plotWorkerCount } from "@/lib/plot-pool";
 import { protectPlotShifts } from "@/lib/shift-safety";
-import { ParcelError, type ChmMethod, type Grid, type Params, type PlotShift, type WarningCode } from "@/lib/types";
+import { ParcelError, type ChmMethod, type Grid, type Params, type Plot, type PlotShift, type WarningCode } from "@/lib/types";
 import { withRowCol } from "@/lib/v3";
 
 export type RunInput = {
@@ -32,6 +32,16 @@ export type RunResult = {
   grid: Grid;
   preview: { width: number; height: number; rgb: Uint8Array };
 };
+
+/** Estimate scheduling timeout only. The calculation itself reports any grid error. */
+function jobCells(plots: Plot[], row: number, frame: Grid, margin: number, scale: number): number | undefined {
+  try {
+    const grid = snappedGrid(plots.filter((plot) => (plot.row ?? 1) === row), frame, margin, scale);
+    return grid.width * grid.height;
+  } catch {
+    return undefined;
+  }
+}
 
 function createPlotWorker() {
   return new Worker(new URL("../workers/plot.worker.ts", import.meta.url));
@@ -72,6 +82,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     .sort((a, b) => b[1].y / b[1].plots - a[1].y / a[1].plots)
     .map(([row, entry]) => ({
       plots: entry.plots,
+      cells: jobCells(selected, row, frame, margin, scale),
       request: {
         rows: [row],
         plots,

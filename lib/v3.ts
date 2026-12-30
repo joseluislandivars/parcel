@@ -62,7 +62,6 @@ export function fitV3(input: {
     valid[i] = sum > 0 && finite && (!input.alpha || input.alpha[i] > 0) ? 1 : 0;
   }
   const zf = fillNearest(z, H, W);
-  const chmFb = sub(z, lowPct(zf, H, W, res, 3));
   let chm: Float64Array | null = null;
   let method: V3Result["method"] = "rolling";
   let methodDetail = "fallback_dsm_minus_p5_3m";
@@ -91,8 +90,7 @@ export function fitV3(input: {
       }
     }
   }
-  if (!chm) chm = clip(chmFb, -0.2, 2);
-  else chm = clip(chm, -0.2, 2);
+  chm = clip(chm ?? sub(z, lowPct(zf, H, W, res, 3)), -0.2, 2);
 
   const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
   const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot);
@@ -1117,7 +1115,7 @@ function jacobiEigen(matrix: number[][]) {
   return { values: a.map((row, index) => row[index]), vectors: a.map((_, index) => v.map((row) => row[index])) };
 }
 
-function phaseCrossCorrelation(A: { re: Float64Array }, B: { re: Float64Array }, h: number, w: number) {
+export function phaseCrossCorrelation(A: { re: Float64Array }, B: { re: Float64Array }, h: number, w: number) {
   const meanA = sum(A.re) / A.re.length;
   const meanB = sum(B.re) / B.re.length;
   const ref = A.re.map((value) => value - meanA);
@@ -1220,32 +1218,52 @@ function ifft2(reIn: Float64Array, imIn: Float64Array, h: number, w: number) {
   return { re, im };
 }
 
-function dft1(re: Float64Array, im: Float64Array, inverse: boolean) {
-  const n = re.length;
-  if (n > 1 && (n & (n - 1)) === 0) {
-    radix2(re, im, inverse);
-    return;
-  }
-  const outRe = new Float64Array(n);
-  const outIm = new Float64Array(n);
-  const sign = inverse ? 1 : -1;
-  for (let k = 0; k < n; k++) {
-    let sr = 0;
-    let si = 0;
-    for (let t = 0; t < n; t++) {
-      const ang = sign * 2 * Math.PI * k * t / n;
-      const c = Math.cos(ang);
-      const s = Math.sin(ang);
-      sr += re[t] * c - im[t] * s;
-      si += re[t] * s + im[t] * c;
-    }
-    outRe[k] = sr;
-    outIm[k] = si;
-  }
-  const scale = inverse ? 1 / n : 1;
+// Registration tiles follow field geometry. Keep their exact lengths, including
+// prime sizes, by using Bluestein convolution instead of a quadratic DFT.
+// Only one size is retained per worker. Calls are synchronous, so we can reuse
+// the scratch buffers for every row and column of the current tile.
+function chirpPlan(n: number) {
+  const m = nextPow2(2 * n - 1);
+  const cos = new Float64Array(n), sin = new Float64Array(n);
+  const kr = new Float64Array(m), ki = new Float64Array(m);
   for (let i = 0; i < n; i++) {
-    re[i] = outRe[i] * scale;
-    im[i] = outIm[i] * scale;
+    const angle = Math.PI * ((i * i) % (2 * n)) / n;
+    kr[i] = cos[i] = Math.cos(angle);
+    ki[i] = sin[i] = Math.sin(angle);
+    if (i) {
+      kr[m - i] = kr[i];
+      ki[m - i] = ki[i];
+    }
+  }
+  radix2(kr, ki, false);
+  return { n, cos, sin, kr, ki, r: new Float64Array(m), s: new Float64Array(m) };
+}
+
+let chirp: ReturnType<typeof chirpPlan> | undefined;
+export function dft1(re: Float64Array, im: Float64Array, inverse: boolean) {
+  const n = re.length;
+  if (n <= 1) return;
+  if ((n & (n - 1)) === 0) return radix2(re, im, inverse);
+  if (chirp?.n !== n) chirp = chirpPlan(n);
+  const { cos, sin, kr, ki, r, s } = chirp;
+  r.fill(0, n);
+  s.fill(0, n);
+  // Conjugate before and after the forward transform for the inverse.
+  for (let i = 0; i < n; i++) {
+    const v = inverse ? -im[i] : im[i];
+    r[i] = re[i] * cos[i] + v * sin[i];
+    s[i] = v * cos[i] - re[i] * sin[i];
+  }
+  radix2(r, s, false);
+  for (let i = 0; i < r.length; i++) {
+    const real = r[i] * kr[i] - s[i] * ki[i];
+    s[i] = r[i] * ki[i] + s[i] * kr[i];
+    r[i] = real;
+  }
+  radix2(r, s, true);
+  for (let i = 0; i < n; i++) {
+    re[i] = (r[i] * cos[i] + s[i] * sin[i]) / (inverse ? n : 1);
+    im[i] = (s[i] * cos[i] - r[i] * sin[i]) / (inverse ? -n : 1);
   }
 }
 
@@ -1288,39 +1306,33 @@ function radix2(re: Float64Array, im: Float64Array, inverse: boolean) {
 }
 
 function upsampledDft(re: Float64Array, im: Float64Array, h: number, w: number, outH: number, outW: number, upsample: number, offY: number, offX: number) {
-  const first = contract(re, im, h, w, outW, w, upsample, offX, true);
-  const second = contract(first.re, first.im, outW, h, outH, h, upsample, offY, false);
-  const outRe = new Float64Array(outH * outW);
-  const outIm = new Float64Array(outH * outW);
-  for (let y = 0; y < outH; y++) {
-    for (let x = 0; x < outW; x++) {
-      outRe[y * outW + x] = second.re[x * outH + y];
-      outIm[y * outW + x] = -second.im[x * outH + y];
-    }
-  }
-  return { re: outRe, im: outIm };
+  // Each pass transforms rows and writes the transpose. The second pass
+  // reads outW rows of h values, restoring the original axis order.
+  const first = contract(re, im, h, w, outW, upsample, offX);
+  return contract(first.re, first.im, outW, h, outH, upsample, offY);
 }
 
-function contract(re: Float64Array, im: Float64Array, rows: number, cols: number, out: number, n: number, upsample: number, offset: number, alongRows: boolean) {
+function contract(re: Float64Array, im: Float64Array, rows: number, n: number, out: number, upsample: number, offset: number) {
   const freq = fftfreq(n, upsample);
-  const outRe = new Float64Array(out * (alongRows ? rows : cols));
+  const outRe = new Float64Array(out * rows);
   const outIm = new Float64Array(outRe.length);
+  const cos = new Float64Array(n), sin = new Float64Array(n);
   for (let i = 0; i < out; i++) {
-    const pos = i - offset;
-    for (let r = 0; r < (alongRows ? rows : cols); r++) {
-      let sr = 0;
-      let si = 0;
+    // Evaluate the inverse transform around the integer correlation peak.
+    for (let k = 0; k < n; k++) {
+      const angle = 2 * Math.PI * (i - offset) * freq[k];
+      cos[k] = Math.cos(angle);
+      sin[k] = Math.sin(angle);
+    }
+    for (let r = 0; r < rows; r++) {
+      let sr = 0, si = 0;
       for (let k = 0; k < n; k++) {
-        const ang = -2 * Math.PI * pos * freq[k];
-        const c = Math.cos(ang);
-        const s = Math.sin(ang);
-        const index = alongRows ? r * cols + k : k * cols + r;
-        sr += c * re[index] - s * im[index];
-        si += c * im[index] + s * re[index];
+        const j = r * n + k;
+        sr += cos[k] * re[j] - sin[k] * im[j];
+        si += cos[k] * im[j] + sin[k] * re[j];
       }
-      const dest = alongRows ? i * rows + r : i * cols + r;
-      outRe[dest] = sr;
-      outIm[dest] = si;
+      outRe[i * rows + r] = sr;
+      outIm[i * rows + r] = si;
     }
   }
   return { re: outRe, im: outIm };
