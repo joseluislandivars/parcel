@@ -1,33 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { sampleRaster } from "@/lib/raster";
-import { rgbaTile, writeGeotiff } from "@/tests/tiff-fixture";
+import { fromArrayBuffer } from "geotiff";
+import { expect, it } from "vitest";
+import { readRasterInfo, sampleRaster } from "@/lib/raster";
+import { masked } from "./athalassa";
 
-describe("orthomosaic bands", () => {
-  it("reads bands 1–3 as red, green, and blue and treats alpha 0 as nodata", async () => {
-    const originX = 500000;
-    const originY = 3300000;
-    const res = 0.05;
-    const width = 32;
-    const height = 16;
-    const tiff = writeGeotiff([
-      {
-        width,
-        height,
-        res,
-        originX,
-        originY,
-        epsg: 32614,
-        samples: 4,
-        photometric: 2,
-        extraSamples: [2],
-        tiles: rgbaTile((col) => (col < 16 ? [10, 40, 70, 255] : [200, 210, 220, 0])),
-      },
-    ]);
-    const grid = { originX, originY, res, width, height };
-    const [red, green, blue] = (await sampleRaster(new Blob([tiff]), grid, [0, 1, 2], true, { maskAlpha: true })) as Uint8Array[];
-    const opaque = 4 * width + 4;
-    const clear = 4 * width + 24;
-    expect([red[opaque], green[opaque], blue[opaque]]).toEqual([10, 40, 70]);
-    expect([red[clear], green[clear], blue[clear]]).toEqual([0, 0, 0]);
-  });
+it("respects the source plot mask in a native RGB window", async () => {
+  const file = masked();
+  const info = await readRasterInfo(file);
+  const image = await (await fromArrayBuffer(await file.arrayBuffer())).getImage();
+  const width = 256, height = 256;
+  const bands = await image.readRasters({ window: [0, 0, width, height] });
+  const grid = { originX: info.minX, originY: info.maxY, width, height, res: info.resX };
+  const rgb = await sampleRaster(file, grid, [0, 1, 2], true, { maskAlpha: true });
+  expect(bands[3]).toContain(255);
+  expect(bands[3]).toContain(0);
+  for (const band of [0, 1, 2]) {
+    expect(rgb[band].every((v, i) => v === (bands[3][i] ? bands[band][i] : 0))).toBe(true);
+  }
 });

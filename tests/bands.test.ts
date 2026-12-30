@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { vegetationIndex } from "@/lib/v3";
 import { describeBands, roleOfName, rolesFromNames } from "@/lib/bands";
 import { stretchToBytes } from "@/lib/stretch";
-import { rgbaTile, writeGeotiff } from "@/tests/tiff-fixture";
+import { masked } from "./athalassa";
 
 describe("band names", () => {
   it("recognises common sensor names", () => {
@@ -30,10 +30,7 @@ describe("band names", () => {
 
 describe("orthomosaic kind", () => {
   it("reads an ordinary 8-bit RGBA mosaic as RGB, with no choices", async () => {
-    const tiff = writeGeotiff([
-      { width: 16, height: 16, res: 0.05, originX: 500000, originY: 3300000, epsg: 32614, samples: 4, photometric: 2, extraSamples: [2], tiles: rgbaTile(() => [10, 40, 70, 255]) },
-    ]);
-    const info = await describeBands(new Blob([tiff]));
+    const info = await describeBands(masked());
     expect(info.kind).toBe("rgb");
     expect(info.count).toBe(4);
   });

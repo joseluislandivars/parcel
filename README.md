@@ -11,7 +11,7 @@ Pause after zooming in to see a sharper window on compatible 8-bit RGB GeoTIFFs.
 
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.2.0/parcel-1.2.0.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
+[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.2.1/parcel-1.2.1.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
 
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 - **macOS** — In Finder, right-click the extracted folder, choose **Open in Terminal** and run the command below.
@@ -30,18 +30,9 @@ Choose **Align plots** to use the suggested values. Open **Advanced** to review 
 
 Measurements default to feet, square feet and acres. Choose **Units** to switch to metres, square metres and hectares. Switch at any time to update settings, results and downloads. Parcel converts the shift distances and keeps map coordinates in their original projection.
 
-## Example output
+## Cyprus sample
 
-The [synthetic field](public/sample/) has 12 plots with a known offset of 0.30 m east and 0.15 m south. Parcel estimates a median shift of **0.338 m**. Compare the blue outlines with the green canopy.
-
-![Original plot outlines and the same 12 polygons after Parcel moved them over the canopy.](docs/images/alignment.png)
-
-<details>
-<summary>Compare the original and adjusted outlines on the map</summary>
-
-![Parcel sample run with dashed orange outlines before alignment, solid blue outlines after alignment, and a shift summary.](docs/images/sample-run.png)
-
-</details>
+Open the plot outlines, RGB mosaic, surface and terrain models from [public/sample](public/sample). Inspect the proposed shifts before accepting them. The original outlines have no added offset. Ordinary 8-bit RGB values retain their byte scale during resampling.
 
 ## How Parcel aligns plots
 
@@ -87,15 +78,21 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
   **Plant classification.** Background on linear discriminant analysis. Parcel [classifies plant and soil pixels](lib/v3.ts) from color and texture. The row alignment and [shift checks](lib/shift-safety.ts) are Parcel’s own implementation.
 
-### Data and software
+### Data
 
-- Sajjad, N., Kamilaris, A., Pallides, A., & Padubidri, C. (2026). [UAV-LiDAR dataset for high-throughput phenotyping of triticale and durum wheat genotypes in Athalassa, Cyprus (2024–2025)](https://doi.org/10.5281/zenodo.23529043). *Zenodo*, PHENOWEX dataset, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Sajjad, N., Kamilaris, A., Pallides, A., & Padubidri, C. (2026). [UAV-LiDAR Dataset for High-Throughput Phenotyping of Triticale and Durum Wheat Genotypes in Athalassa, Cyprus (2024–2025)](https://doi.org/10.5281/zenodo.23529043). *Zenodo*, record 23529043. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-  **Walkthrough.** Parcel uses a subset of the drone imagery and a copy of the boundaries shifted 25 cm north for the demonstration. The [12-plot sample](public/sample/) is a separate synthetic test with a different offset.
+  The video shifts outlines 25 cm north for illustration. Sample outlines retain their source positions. See [sample processing](public/sample).
+
+### Software
+
+- Schindler, F., & contributors. [GeoTIFF.js](https://github.com/geotiffjs/geotiff.js), v3.0.5. GitHub, MIT.
+
+  Reads image windows for plot alignment.
 
 ## How to cite
 
-Jose L. Landivar Scott (2026). *Parcel* ([v1.2.0](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.0)).
+Jose L. Landivar Scott (2026). *Parcel* ([v1.2.1](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.1)).
 
 ## Support
 

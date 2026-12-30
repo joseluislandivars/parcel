@@ -59,14 +59,14 @@ try {
     assert.ok(bytes.length > 0);
     if (format === "GeoJSON") {
       const { features } = JSON.parse(bytes.toString());
-      assert.equal(features.filter((f) => f.geometry.type === "Polygon").length, 12);
+      assert.equal(features.filter((f) => f.geometry.type === "Polygon").length, 80);
     }
     if (format === "CSV") {
       const [header, ...rows] = bytes.toString().trim().split(/\r?\n/);
-      assert.equal(rows.length, 12);
+      assert.equal(rows.length, 80);
       const column = (key) => rows.map((r) => Number(r.split(",")[header.split(",").indexOf(key)]));
-      assert.ok(column("dx").every((x) => Math.abs(x - 0.30) < 0.05));
-      assert.ok(column("dy").every((y) => Math.abs(y + 0.15) < 0.05));
+      const dx = column("dx"), dy = column("dy");
+      assert.ok(column("shift_m").every((m, i) => Math.abs(m - Math.hypot(dx[i], dy[i])) < 0.002));
     }
     if (format === "Excel") assert.equal(file.suggestedFilename(), "plots_recentered.xlsx");
   }

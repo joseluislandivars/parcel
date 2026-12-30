@@ -6,7 +6,7 @@ import numpy as np
 from scipy import ndimage, signal
 from shapely.affinity import scale as sscale
 from shapely.affinity import translate
-from shapely.geometry import box
+from shapely.geometry import shape
 from shapely.ops import unary_union
 from skimage.registration import phase_cross_correlation
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
@@ -327,40 +327,30 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
     return results, method
 
 
-def synthetic(path: Path):
-    res = 0.05
-    x0, y0 = 100.0, 200.0
-    pw, ph, gx, gy = 3.0, 1.5, 0.7, 0.9
+def athalassa(path: Path):
+    import rasterio
+    from rasterio.warp import transform_geom
+    root = Path("public/sample")
+    with rasterio.open(root / "mosaic.tif") as image:
+        W, H = image.width // 4, image.height // 4
+        minx, _, _, maxy = image.bounds
+        res = image.width * image.res[0] / W
+        r, g, b = image.read(out_shape=(3, H, W)).astype(np.float32)
+        features = json.loads((root / "plots.geojson").read_text())["features"]
+        geoms = [shape(transform_geom("EPSG:4326", image.crs, f["geometry"])) for f in features]
+    with rasterio.open(root / "surface.tif") as image:
+        z = image.read(1, out_shape=(H, W))
+    with rasterio.open(root / "terrain.tif") as image:
+        dtm = image.read(1, out_shape=(H, W))
+    # Compare the six source outlines nearest the centre of the crop.
+    cx, cy = minx + W * res / 2, maxy - H * res / 2
+    central = sorted(range(len(geoms)), key=lambda i:
+                     (geoms[i].centroid.x - cx)**2 + (geoms[i].centroid.y - cy)**2)[:6]
     plots = []
-    geoms = []
-    i = 0
-    for row in range(2):
-        for col in range(3):
-            x = x0 + col * (pw + gx)
-            y = y0 + row * (ph + gy)
-            gm = box(x, y, x + pw, y + ph)
-            plots.append(dict(i=i, id=f"r{row+1}c{col+1}", row=row + 1, col=col + 1, geom=gm,
-                              ring=[[x, y], [x + pw, y], [x + pw, y + ph], [x, y + ph], [x, y]]))
-            geoms.append(gm)
-            i += 1
-    truth = (0.22, -0.11)
-    minx, miny, maxx, maxy = unary_union(geoms).bounds
-    mg = 1.5 + 3.0
-    minx, miny, maxx, maxy = minx - mg, miny - mg, maxx + mg, maxy + mg
-    W = int(np.ceil((maxx - minx) / res))
-    H = int(np.ceil((maxy - miny) / res))
-    yy, xx = np.mgrid[0:H, 0:W]
-    X = minx + (xx + 0.5) * res
-    Y = maxy - (yy + 0.5) * res
-    plant = np.zeros((H, W), bool)
-    for gm in geoms:
-        plant |= (X > gm.bounds[0] + truth[0]) & (X < gm.bounds[2] + truth[0]) & (Y > gm.bounds[1] + truth[1]) & (Y < gm.bounds[3] + truth[1])
-    ground = 12 + 0.004 * (X - x0) - 0.003 * (Y - y0) + 0.25 * np.sin((X - x0) * 2.2) * np.cos((Y - y0) * 1.7)
-    z = ground + np.where(plant, 0.7, 0)
-    dtm = 12 + 0.004 * ((X - 0.16) - x0) - 0.003 * ((Y + 0.09) - y0) + 0.25 * np.sin(((X - 0.16) - x0) * 2.2) * np.cos(((Y + 0.09) - y0) * 1.7) + 0.08
-    r = np.where(plant, 40, 150).astype(np.float32)
-    g = np.where(plant, 140, 110).astype(np.float32)
-    b = np.where(plant, 45, 70).astype(np.float32)
+    for i, index in enumerate(central):
+        gm = geoms[index]
+        plots.append(dict(i=i, id=str(features[index]["properties"]["plot_id"]),
+                          row=1, col=i+1, geom=gm, ring=list(gm.exterior.coords)[:-1]))
     params = dict(search=1.5, ring=0.3, expand=0.6, edgeWin=0.4, widthTol=0.25, minContrast=1.5, clampU=0.5, clampV=0.3, nbTol=0.15)
     # This numerical comparison uses rasterio to match the reference rasterization.
     try:
@@ -371,7 +361,7 @@ def synthetic(path: Path):
     path.mkdir(parents=True, exist_ok=True)
     for name, arr in (("r", r), ("g", g), ("b", b), ("z", z.astype(np.float32)), ("dtm", dtm.astype(np.float32))):
         arr.astype(np.float32).tofile(path / f"{name}.f32")
-    meta = dict(H=H, W=W, res=res, minx=minx, maxy=maxy, method=method, truth=list(truth),
+    meta = dict(H=H, W=W, res=res, minx=minx, maxy=maxy, method=method,
                 plots=[dict(id=p["id"], row=p["row"], col=p["col"], ring=p["ring"]) for p in plots],
                 results=out, params=params)
     (path / "case.json").write_text(json.dumps(meta))
@@ -381,4 +371,4 @@ def synthetic(path: Path):
 
 
 if __name__ == "__main__":
-    synthetic(Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/v3-case"))
+    athalassa(Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/v3-case"))

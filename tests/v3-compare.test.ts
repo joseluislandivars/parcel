@@ -5,7 +5,7 @@ import { fitV3 } from "@/lib/v3";
 import { DEFAULT_PARAMS, type Plot } from "@/lib/types";
 
 describe("v3 port against the Python script", () => {
-  it("matches per-plot dx and dy on the same synthetic field", () => {
+  it("matches per-plot dx and dy on the Cyprus crop before shift protection", () => {
     const dir = "/tmp/v3-case";
     execFileSync("python3", ["tests/v3_reference.py", dir], { cwd: process.cwd(), stdio: "inherit" });
     const meta = JSON.parse(readFileSync(`${dir}/case.json`, "utf8")) as {
@@ -42,6 +42,7 @@ describe("v3 port against the Python script", () => {
       grid: { originX: meta.minx, originY: meta.maxy, res: meta.res, width: meta.W, height: meta.H },
       params: { ...DEFAULT_PARAMS, res: meta.res },
       rowFilter: null,
+      protect: false, // The Python reference predates the separate safety pass.
     });
     const diffs = meta.results.map((expected) => {
       const got = result.shifts.find((shift) => shift.id === expected.id);

@@ -373,7 +373,8 @@ export async function sampleRaster(
           for (let band = 0; band < useBands.length; band++) {
             const value = masked ? null : bilinear(arrays[band], rw, rh, srcCol, srcRow, nodata);
             if (asByte) {
-              const byte = value == null ? 0 : value <= 1.5 ? Math.round(value * 255) : Math.round(value);
+              // Ordinary RGB is already in byte units, including dark values near 1.
+              const byte = value == null ? 0 : Math.round(value);
               (planes[band] as Uint8Array)[dest] = Math.max(0, Math.min(255, byte));
             } else {
               (planes[band] as Float32Array)[dest] = value == null ? NaN : value;
