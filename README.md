@@ -11,7 +11,7 @@ Pause after zooming in to see a sharper window on compatible 8-bit RGB GeoTIFFs.
 
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.2.1/parcel-1.2.1.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
+[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.2.2/parcel-1.2.2.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
 
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 - **macOS** — In Finder, right-click the extracted folder, choose **Open in Terminal** and run the command below.
@@ -92,7 +92,7 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
 ## How to cite
 
-Jose L. Landivar Scott (2026). *Parcel* ([v1.2.1](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.1)).
+Jose L. Landivar Scott (2026). *Parcel* ([v1.2.2](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.2)).
 
 ## Support
 
