@@ -39,6 +39,7 @@ const PHASES = [
   "Building the plant feature",
   "Fitting each row",
   "Fitting plot edges",
+  "Preparing results",
   "Done",
 ];
 

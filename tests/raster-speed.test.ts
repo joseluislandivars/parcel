@@ -36,6 +36,7 @@ describe("overview selection", () => {
     });
     expect(labels.has("Reading the orthomosaic")).toBe(true);
     expect(labels.has("Fitting plot edges")).toBe(true);
+    expect(labels.has("Preparing results")).toBe(true);
     const grid = measureGrid(result.boundary.plots, params.res, params.search + 3);
     const planes = (await sampleRaster(rgb, grid, [0, 1, 2], true, { maskAlpha: true })) as Uint8Array[];
     const [heightBand] = (await sampleRaster(dsm, grid, [0], false)) as Float32Array[];
