@@ -2,7 +2,7 @@ import { describeBands, type BandRoles } from "@/lib/bands";
 import { GridTooLargeError, MAX_GRID_CELLS, minimumGridResolution } from "@/lib/grid";
 import { boundsOf } from "@/lib/geometry";
 import { recenterField } from "@/lib/recenter";
-import { openRaster, plotRegions, sampleRaster, type RasterSession, type Region } from "@/lib/raster";
+import { openRaster, plotRegions, samplePreviewRaster, sampleRaster, type RasterSession, type Region } from "@/lib/raster";
 import { stretchToBytes } from "@/lib/stretch";
 import { ParcelError, type Grid, type Params, type Plot, type PlotShift, type ChmMethod } from "@/lib/types";
 
@@ -49,6 +49,22 @@ export async function sampleFieldRgb(rgb: Blob, multi: boolean, bands: BandRoles
     return stretchToBytes(planes);
   }
   const planes = (await sampleRaster(rgb, grid, [0, 1, 2], true, sampled)) as Uint8Array[];
+  return [
+    planes[0],
+    planes[Math.min(1, planes.length - 1)] ?? planes[0],
+    planes[Math.min(2, planes.length - 1)] ?? planes[0],
+  ] as [Uint8Array, Uint8Array, Uint8Array];
+}
+
+/** Result preview. Same RGB bytes as a full-window sample, without re-reading plot tiles. */
+export async function samplePreviewRgb(rgb: Blob, multi: boolean, bands: BandRoles | null, grid: Grid) {
+  const session = await openRaster(rgb);
+  if (multi) {
+    if (!bands || [bands.red, bands.green, bands.blue].some((band) => !Number.isInteger(band) || band < 0)) throw new ParcelError("Choose which bands are red, green and blue.");
+    const planes = (await samplePreviewRaster(rgb, grid, [bands.red, bands.green, bands.blue], false, { maskAlpha: true, session })) as Float32Array[];
+    return stretchToBytes(planes);
+  }
+  const planes = (await samplePreviewRaster(rgb, grid, [0, 1, 2], true, { maskAlpha: true, session })) as Uint8Array[];
   return [
     planes[0],
     planes[Math.min(1, planes.length - 1)] ?? planes[0],

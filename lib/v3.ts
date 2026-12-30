@@ -93,7 +93,7 @@ export function fitV3(input: {
   chm = clip(chm ?? sub(z, lowPct(zf, H, W, res, 3)), -0.2, 2);
 
   const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
-  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot);
+  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot, { r, g, b });
   return { shifts, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
 }
 
@@ -389,7 +389,7 @@ function distanceToEdges(x: number, y: number, edges: (readonly [number[], numbe
   return best;
 }
 
-function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void): PlotShift[] {
+function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }): PlotShift[] {
   const byRow = new Map<number, Plot[]>();
   for (const plot of plots) {
     const row = plot.row ?? 1;
@@ -413,7 +413,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     const edgeV = rowNumbers.length > 1 && ((plot.row ?? 1) === rowNumbers[0] || (plot.row ?? 1) === rowNumbers[rowNumbers.length - 1]);
     const moved = translateRings(plot, s1.get(plot.id)?.dx ?? 0, s1.get(plot.id)?.dy ?? 0);
     const axis = plotAxes(moved);
-    const prof = profiles(f, grid, axis, params.expand);
+    const prof = profiles(f, grid, axis, params.expand, rgb);
     const fu = stepFit(prof.us, prof.Pu, -axis.L / 2, axis.L / 2, null, params, edgeU);
     const fv = stepFit(prof.vs, prof.Pv, -axis.W / 2, axis.W / 2, null, params, edgeV);
     onPlot?.(plotIndex + 1, plots.length);
@@ -579,29 +579,65 @@ function subpix(m: Float64Array, h: number, w: number, res: number, limits: Retu
   return { dx, dy };
 }
 
-function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number) {
+function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }) {
   const st = 0.01;
   const us = range(-axis.L / 2 - expand, axis.L / 2 + expand, st);
   const vs = range(-axis.W / 2 - expand, axis.W / 2 + expand, st);
   const img = new Float64Array(vs.length * us.length);
+  const bright = rgb ? new Float64Array(vs.length * us.length) : null;
+  const exgr = rgb ? new Float64Array(vs.length * us.length) : null;
   for (let iv = 0; iv < vs.length; iv++) {
     for (let iu = 0; iu < us.length; iu++) {
       const x = axis.cx + us[iu] * axis.ux + vs[iv] * axis.vx;
       const y = axis.cy + us[iu] * axis.uy + vs[iv] * axis.vy;
       const col = (x - grid.originX) / grid.res - 0.5;
       const row = (grid.originY - y) / grid.res - 0.5;
-      img[iv * us.length + iu] = sampleLinear(f, grid.height, grid.width, row, col, true);
+      const i = iv * us.length + iu;
+      img[i] = sampleLinear(f, grid.height, grid.width, row, col, true);
+      if (rgb && bright && exgr) {
+        const rv = sampleLinear(rgb.r, grid.height, grid.width, row, col, true);
+        const gv = sampleLinear(rgb.g, grid.height, grid.width, row, col, true);
+        const bv = sampleLinear(rgb.b, grid.height, grid.width, row, col, true);
+        const sum = rv + gv + bv;
+        bright[i] = sum / 3;
+        if (sum > 0) {
+          const rn = rv / sum, gn = gv / sum, bn = bv / sum;
+          exgr[i] = 2 * gn - rn - bn - (1.4 * rn - gn);
+        } else exgr[i] = NaN;
+      }
     }
   }
   const cu = Array.from(us, (value) => Math.abs(value) <= 0.3 * axis.L);
   const cv = Array.from(vs, (value) => Math.abs(value) <= 0.3 * axis.W);
   const Pu = new Float64Array(us.length);
   const Pv = new Float64Array(vs.length);
+  const brightCut: number[] = [];
+  const exgCut: number[] = [];
+  if (bright && exgr) {
+    for (let iv = 0; iv < vs.length; iv++) if (cv[iv]) {
+      for (let iu = 0; iu < us.length; iu++) {
+        const i = iv * us.length + iu;
+        if (Number.isFinite(bright[i])) brightCut.push(bright[i]);
+        if (Number.isFinite(exgr[i])) exgCut.push(exgr[i]);
+      }
+    }
+  }
+  const darkCut = brightCut.length ? Math.max(36, 0.62 * median(brightCut)) : 0;
+  const greenCut = exgCut.length ? Math.min(0.12, 0.5 * median(exgCut)) : 0;
+  const soil: number[] = [];
+  if (bright && exgr) {
+    for (let i = 0; i < img.length; i++) {
+      if (bright[i] >= darkCut && Number.isFinite(exgr[i]) && exgr[i] < greenCut) soil.push(img[i]);
+    }
+  }
+  const alley = soil.length ? median(soil) : quantile(Array.from(img), 0.25);
   for (let iu = 0; iu < us.length; iu++) {
     let sum = 0;
     let count = 0;
     for (let iv = 0; iv < vs.length; iv++) if (cv[iv]) {
-      sum += img[iv * us.length + iu];
+      const i = iv * us.length + iu;
+      const shaded = bright && exgr && bright[i] < darkCut && (!Number.isFinite(exgr[i]) || exgr[i] < greenCut);
+      sum += shaded ? alley : img[i];
       count += 1;
     }
     Pu[iu] = count ? sum / count : 0;

@@ -1,6 +1,6 @@
 import { parseBoundary, reprojectGeoJson, type BoundaryFile } from "@/lib/boundary";
 import { assertLayers, parseRows } from "@/lib/checks";
-import { orthoRequest, rowSessions, runChunk, sampleFieldRgb, snappedGrid, type ChunkRequest, type ChunkResult } from "@/lib/chunk";
+import { orthoRequest, rowSessions, runChunk, samplePreviewRgb, snappedGrid, type ChunkRequest, type ChunkResult } from "@/lib/chunk";
 import { measureGrid } from "@/lib/grid";
 export { makeGrid } from "@/lib/grid";
 import { metresPerUnit } from "@/lib/crs";
@@ -111,7 +111,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
   if (rows && shifts.every((shift) => shift.flag === "skipped")) throw new ParcelError("None of those rows are in this boundary.");
   const method = dominantMethod(chunks);
   const alley = median(chunks.map((chunk) => chunk.alleyMedian));
-  progress(93, "Fitting plot edges");
+  progress(93, "Preparing results");
   const scaleDown = Math.max(1, Math.ceil(Math.max(frame.width, frame.height) / 1400));
   const previewGrid: Grid = {
     originX: frame.originX,
@@ -120,7 +120,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     width: Math.max(2, Math.ceil(frame.width / scaleDown)),
     height: Math.max(2, Math.ceil(frame.height / scaleDown)),
   };
-  const rgb = await sampleFieldRgb(input.rgb, ortho.multi, ortho.bands, previewGrid, undefined, await session("rgb", input.rgb));
+  const rgb = await samplePreviewRgb(input.rgb, ortho.multi, ortho.bands, previewGrid);
   progress(100, "Done");
   return {
     boundary: { ...boundary, plots },

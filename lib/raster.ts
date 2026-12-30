@@ -317,6 +317,191 @@ function sourceAlpha(alpha: ArrayLike<number>, width: number, height: number, co
   return alpha[r * width + c];
 }
 
+const PREVIEW_WINDOW_PIXELS = 8_000_000;
+
+/** Smallest overview that still covers the preview grid, otherwise the coarsest level. */
+function choosePreviewLevel<T extends { width: number; height: number }>(images: T[], grid: Grid): T {
+  if (!images.length) throw new Error("The raster could not be read.");
+  let best = images[0];
+  for (const image of images) {
+    if (image.width >= grid.width && image.height >= grid.height && (best.width < grid.width || best.height < grid.height || image.width < best.width)) {
+      best = image;
+    }
+  }
+  if (best.width >= grid.width && best.height >= grid.height) return best;
+  for (const image of images) if (image.width < best.width) best = image;
+  return best;
+}
+
+/**
+ * Display preview only. Uses the same overview and bilinear samples as the
+ * analysis reader, but reads the covering window once when it fits in memory
+ * and otherwise decodes each source tile a single time.
+ */
+export async function samplePreviewRaster(
+  blob: Blob,
+  grid: Grid,
+  bands: number[],
+  asByte = false,
+  options?: { maskAlpha?: boolean; session?: RasterSession },
+): Promise<Array<Float32Array | Uint8Array>> {
+  const session = options?.session ?? await openRaster(blob);
+  const image = choosePreviewLevel(session.images, grid);
+  const resolvedIndex = Math.max(0, session.images.indexOf(image));
+  rasterProfile.levels.push(levelResolution(image));
+  const nodata = image.image.getGDALNoData();
+  const sampleCount = image.image.getSamplesPerPixel();
+  const useBands = bands.map((band) => Math.min(sampleCount - 1, Math.max(0, band)));
+  const alphaIndex = options?.maskAlpha ? alphaBandIndex(image.image) : null;
+  const readBands = alphaIndex == null ? useBands : [...useBands, alphaIndex];
+  const planes = useBands.map(() => (asByte ? new Uint8Array(grid.width * grid.height) : new Float32Array(grid.width * grid.height)));
+  let c0 = Math.floor((grid.originX - image.minX) / image.resX) - 1;
+  let c1 = Math.ceil((grid.originX + grid.width * grid.res - image.minX) / image.resX) + 1;
+  let r0 = Math.floor((image.maxY - grid.originY) / image.resY) - 1;
+  let r1 = Math.ceil((image.maxY - (grid.originY - grid.height * grid.res)) / image.resY) + 1;
+  c0 = Math.max(0, Math.min(image.width - 1, c0));
+  r0 = Math.max(0, Math.min(image.height - 1, r0));
+  c1 = Math.max(c0 + 1, Math.min(image.width, c1));
+  r1 = Math.max(r0 + 1, Math.min(image.height, r1));
+  const windowPixels = (c1 - c0) * (r1 - r0);
+  if (windowPixels <= PREVIEW_WINDOW_PIXELS) {
+    const raw = await readWindow(session, image, resolvedIndex, c0, r0, c1, r1, readBands);
+    paintPreview(planes, grid, image, useBands, raw, alphaIndex == null ? null : raw[useBands.length], c0, r0, c1 - c0, r1 - r0, nodata, asByte);
+    return planes;
+  }
+  await paintPreviewFromTiles(planes, session, image, resolvedIndex, grid, useBands, alphaIndex, c0, r0, c1, r1, nodata, asByte);
+  return planes;
+}
+
+async function paintPreviewFromTiles(
+  planes: Array<Float32Array | Uint8Array>,
+  session: RasterSession,
+  image: SourceImage,
+  index: number,
+  grid: Grid,
+  useBands: number[],
+  alphaIndex: number | null,
+  c0: number,
+  r0: number,
+  c1: number,
+  r1: number,
+  nodata: number | null,
+  asByte: boolean,
+) {
+  const tileWidth = image.image.getTileWidth();
+  const tileHeight = image.image.getTileHeight();
+  const held = new Map<string, CachedTile>();
+  const sample = (band: number, col: number, row: number) => {
+    const c = Math.max(c0, Math.min(c1 - 1, col));
+    const r = Math.max(r0, Math.min(r1 - 1, row));
+    const tx = Math.floor(c / tileWidth);
+    const ty = Math.floor(r / tileHeight);
+    const tile = held.get(`${tx}:${ty}`);
+    if (!tile) return NaN;
+    const src = tile.planes[band] ?? tile.planes[0];
+    return src[(r - ty * tileHeight) * tile.width + (c - tx * tileWidth)];
+  };
+  const tx0 = Math.max(0, Math.floor(c0 / tileWidth));
+  const tx1 = Math.ceil(c1 / tileWidth);
+  for (let row = 0; row < grid.height; row++) {
+    const y = grid.originY - (row + 0.5) * grid.res;
+    const srcRow = (image.maxY - y) / image.resY - 0.5;
+    const rA = Math.max(r0, Math.min(r1 - 1, Math.floor(srcRow)));
+    const rB = Math.max(r0, Math.min(r1 - 1, rA + 1));
+    const needed = new Set<string>();
+    for (const srcR of [rA, rB]) {
+      const ty = Math.floor(srcR / tileHeight);
+      for (let tx = tx0; tx < tx1; tx++) {
+        const key = `${tx}:${ty}`;
+        needed.add(key);
+        if (!held.has(key)) held.set(key, await cachedTile(session, image, index, tx, ty));
+      }
+    }
+    for (const key of [...held.keys()]) if (!needed.has(key)) held.delete(key);
+    for (let col = 0; col < grid.width; col++) {
+      const x = grid.originX + (col + 0.5) * grid.res;
+      const srcCol = (x - image.minX) / image.resX - 0.5;
+      const dest = row * grid.width + col;
+      const masked = alphaIndex != null && sample(alphaIndex, Math.round(srcCol), Math.round(srcRow)) === 0;
+      for (let band = 0; band < useBands.length; band++) {
+        const value = masked ? null : bilinearFromTiles(sample, useBands[band], srcCol, srcRow, nodata, image.width, image.height);
+        if (asByte) {
+          const byte = value == null ? 0 : Math.round(value);
+          (planes[band] as Uint8Array)[dest] = Math.max(0, Math.min(255, byte));
+        } else {
+          (planes[band] as Float32Array)[dest] = value == null ? NaN : value;
+        }
+      }
+    }
+  }
+}
+
+function bilinearFromTiles(
+  sample: (band: number, col: number, row: number) => number,
+  band: number,
+  col: number,
+  row: number,
+  nodata: number | null,
+  width: number,
+  height: number,
+) {
+  if (width <= 0 || height <= 0) return null;
+  const c = Math.max(0, Math.min(width - 1, col));
+  const r = Math.max(0, Math.min(height - 1, row));
+  const c0 = Math.floor(c);
+  const r0 = Math.floor(r);
+  const c1 = Math.min(width - 1, c0 + 1);
+  const r1 = Math.min(height - 1, r0 + 1);
+  const v00 = sample(band, c0, r0);
+  const v10 = sample(band, c1, r0);
+  const v01 = sample(band, c0, r1);
+  const v11 = sample(band, c1, r1);
+  if ([v00, v10, v01, v11].some((value) => isNoData(value, nodata))) {
+    const finite = [v00, v10, v01, v11].filter((value) => !isNoData(value, nodata));
+    if (!finite.length) return null;
+    return finite.reduce((sum, value) => sum + value, 0) / finite.length;
+  }
+  const tx = c - c0;
+  const ty = r - r0;
+  return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+}
+
+function paintPreview(
+  planes: Array<Float32Array | Uint8Array>,
+  grid: Grid,
+  image: SourceImage,
+  useBands: number[],
+  raw: Float64Array[],
+  alpha: Float64Array | null,
+  c0: number,
+  r0: number,
+  rw: number,
+  rh: number,
+  nodata: number | null,
+  asByte: boolean,
+) {
+  const arrays = useBands.map((_, index) => raw[index] ?? raw[0]);
+  for (let row = 0; row < grid.height; row++) {
+    const y = grid.originY - (row + 0.5) * grid.res;
+    const srcRow = (image.maxY - y) / image.resY - r0 - 0.5;
+    for (let col = 0; col < grid.width; col++) {
+      const x = grid.originX + (col + 0.5) * grid.res;
+      const srcCol = (x - image.minX) / image.resX - c0 - 0.5;
+      const dest = row * grid.width + col;
+      const masked = alpha != null && sourceAlpha(alpha, rw, rh, srcCol, srcRow) === 0;
+      for (let band = 0; band < useBands.length; band++) {
+        const value = masked ? null : bilinear(arrays[band], rw, rh, srcCol, srcRow, nodata);
+        if (asByte) {
+          const byte = value == null ? 0 : Math.round(value);
+          (planes[band] as Uint8Array)[dest] = Math.max(0, Math.min(255, byte));
+        } else {
+          (planes[band] as Float32Array)[dest] = value == null ? NaN : value;
+        }
+      }
+    }
+  }
+}
+
 export async function sampleRaster(
   blob: Blob,
   grid: Grid,
