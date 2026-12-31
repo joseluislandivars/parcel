@@ -13,6 +13,9 @@ export const rasterProfile = {
   tileHits: 0,
   sourcePixels: 0,
   levels: [] as number[],
+  fullResTileDecodes: 0,
+  previewTilesVisited: 0,
+  previewTilesInWindow: 0,
 };
 
 export function resetRasterProfile() {
@@ -20,6 +23,9 @@ export function resetRasterProfile() {
   rasterProfile.tileHits = 0;
   rasterProfile.sourcePixels = 0;
   rasterProfile.levels = [];
+  rasterProfile.fullResTileDecodes = 0;
+  rasterProfile.previewTilesVisited = 0;
+  rasterProfile.previewTilesInWindow = 0;
 }
 
 export type RasterInfo = {
@@ -386,15 +392,6 @@ async function mapPool<T>(items: T[], limit: number, run: (item: T) => Promise<v
   await Promise.all(workers);
 }
 
-function previewDecodeScale(grid: Grid, image: SourceImage) {
-  const stepX = grid.res / Math.max(image.resX, 1e-12);
-  const stepY = grid.res / Math.max(image.resY, 1e-12);
-  return {
-    scaleX: Math.max(1, Math.floor(stepX / 2)),
-    scaleY: Math.max(1, Math.floor(stepY / 2)),
-  };
-}
-
 function mergeJpegTables(tables: Uint8Array | null, tile: Uint8Array) {
   if (!tables || tables.length < 4) return tile;
   const head = tables[tables.length - 2] === 0xff && tables[tables.length - 1] === 0xd9 ? tables.subarray(0, tables.length - 2) : tables;
@@ -444,9 +441,10 @@ async function nativeJpegTile(
     ctx.drawImage(bitmap, 0, 0);
     bitmap.close();
     const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const planes = [0, 1, 2].map((band) => {
+    const bandCount = Math.min(4, image.image.getSamplesPerPixel());
+    const planes = Array.from({ length: bandCount }, (_, band) => {
       const plane = new Uint8Array(canvas.width * canvas.height);
-      for (let i = 0; i < plane.length; i++) plane[i] = rgba[i * 4 + band];
+      for (let i = 0; i < plane.length; i++) plane[i] = rgba[i * 4 + Math.min(band, 3)];
       return plane;
     });
     return { width: canvas.width, height: canvas.height, planes, bytes: planes.reduce((sum, plane) => sum + plane.byteLength, 0), scaleX, scaleY };
@@ -488,6 +486,7 @@ async function decodePreviewTile(
     rasterProfile.tileDecodes += 1;
     return native;
   }
+  rasterProfile.fullResTileDecodes += 1;
   return coarsenTile(await cachedTile(session, image, index, tx, ty), scaleX, scaleY);
 }
 
@@ -508,53 +507,62 @@ async function paintPreviewFromTiles(
 ) {
   const tileWidth = image.image.getTileWidth();
   const tileHeight = image.image.getTileHeight();
-  const { scaleX, scaleY } = previewDecodeScale(grid, image);
+  const stepX = Math.max(1, grid.res / Math.max(image.resX, 1e-12));
+  const stepY = Math.max(1, grid.res / Math.max(image.resY, 1e-12));
+  // Spacing wider than one tile skips source tiles. The preview is display only.
+  const strideX = Math.max(tileWidth * 2, Math.ceil(stepX));
+  const strideY = Math.max(tileHeight * 2, Math.ceil(stepY));
+  const scaleX = Math.max(1, Math.floor(strideX / 2));
+  const scaleY = Math.max(1, Math.floor(strideY / 2));
   const compression = Number(image.image.fileDirectory.getValue("Compression") ?? 1);
   const tables = compression === 7 ? await image.image.fileDirectory.loadValue("JPEGTables") as Uint8Array | undefined : undefined;
   const jpegTables = tables ? Uint8Array.from(tables) : null;
+  const sampleCols = lattice(c0, c1, strideX);
+  const sampleRows = lattice(r0, r1, strideY);
+  const needed = new Map<string, { tx: number; ty: number }>();
+  for (const row of sampleRows) {
+    for (const col of sampleCols) {
+      const tx = Math.floor(col / tileWidth);
+      const ty = Math.floor(row / tileHeight);
+      needed.set(`${tx}:${ty}`, { tx, ty });
+    }
+  }
+  const tx0 = Math.max(0, Math.floor(c0 / tileWidth));
+  const ty0 = Math.max(0, Math.floor(r0 / tileHeight));
+  const tx1 = Math.ceil(c1 / tileWidth);
+  const ty1 = Math.ceil(r1 / tileHeight);
+  rasterProfile.previewTilesInWindow = Math.max(0, tx1 - tx0) * Math.max(0, ty1 - ty0);
+  rasterProfile.previewTilesVisited = needed.size;
   const held = new Map<string, CachedTile>();
-  const sample = (band: number, col: number, row: number) => {
-    const c = Math.max(c0, Math.min(c1 - 1, col));
-    const r = Math.max(r0, Math.min(r1 - 1, row));
-    const tx = Math.floor(c / tileWidth);
-    const ty = Math.floor(r / tileHeight);
-    const tile = held.get(`${tx}:${ty}`);
-    if (!tile) return NaN;
-    const src = tile.planes[band] ?? tile.planes[0];
-    const localC = Math.max(0, Math.min(tile.width - 1, Math.round((c - tx * tileWidth) / (tile.scaleX ?? 1))));
-    const localR = Math.max(0, Math.min(tile.height - 1, Math.round((r - ty * tileHeight) / (tile.scaleY ?? 1))));
-    return src[localR * tile.width + localC];
-  };
+  await mapPool([...needed.values()], PREVIEW_TILE_CONCURRENCY, async ({ tx, ty }) => {
+    held.set(`${tx}:${ty}`, await decodePreviewTile(session, image, index, tx, ty, scaleX, scaleY, jpegTables));
+  });
+  const readBands = alphaIndex == null ? useBands : [...useBands, alphaIndex];
+  const coarse = readBands.map(() => new Float64Array(sampleCols.length * sampleRows.length));
+  for (let row = 0; row < sampleRows.length; row++) {
+    for (let col = 0; col < sampleCols.length; col++) {
+      const c = sampleCols[col];
+      const r = sampleRows[row];
+      const tile = held.get(`${Math.floor(c / tileWidth)}:${Math.floor(r / tileHeight)}`);
+      const dest = row * sampleCols.length + col;
+      for (let band = 0; band < readBands.length; band++) {
+        coarse[band][dest] = tile ? tileSample(tile, readBands[band], c, r, tileWidth, tileHeight) : NaN;
+      }
+    }
+  }
+  const alpha = alphaIndex == null ? null : coarse[useBands.length];
   for (let row = 0; row < grid.height; row++) {
     const y = grid.originY - (row + 0.5) * grid.res;
     const srcRow = (image.maxY - y) / image.resY - 0.5;
-    const rA = Math.max(r0, Math.min(r1 - 1, Math.floor(srcRow)));
-    const rB = Math.max(r0, Math.min(r1 - 1, rA + 1));
-    const needed = new Set<string>();
+    const latticeRow = latticeCoord(sampleRows, srcRow);
     for (let col = 0; col < grid.width; col++) {
       const x = grid.originX + (col + 0.5) * grid.res;
       const srcCol = (x - image.minX) / image.resX - 0.5;
-      const cA = Math.max(c0, Math.min(c1 - 1, Math.floor(srcCol)));
-      const cB = Math.max(c0, Math.min(c1 - 1, cA + 1));
-      for (const srcR of [rA, rB]) {
-        for (const srcC of [cA, cB]) {
-          needed.add(`${Math.floor(srcC / tileWidth)}:${Math.floor(srcR / tileHeight)}`);
-        }
-      }
-    }
-    const missing = [...needed].filter((key) => !held.has(key));
-    await mapPool(missing, PREVIEW_TILE_CONCURRENCY, async (key) => {
-      const [tx, ty] = key.split(":").map(Number);
-      held.set(key, await decodePreviewTile(session, image, index, tx, ty, scaleX, scaleY, jpegTables));
-    });
-    for (const key of [...held.keys()]) if (!needed.has(key)) held.delete(key);
-    for (let col = 0; col < grid.width; col++) {
-      const x = grid.originX + (col + 0.5) * grid.res;
-      const srcCol = (x - image.minX) / image.resX - 0.5;
+      const latticeCol = latticeCoord(sampleCols, srcCol);
       const dest = row * grid.width + col;
-      const masked = alphaIndex != null && sample(alphaIndex, Math.round(srcCol), Math.round(srcRow)) === 0;
+      const masked = alpha != null && bilinear(alpha, sampleCols.length, sampleRows.length, latticeCol, latticeRow, null) === 0;
       for (let band = 0; band < useBands.length; band++) {
-        const value = masked ? null : bilinearFromTiles(sample, useBands[band], srcCol, srcRow, nodata, image.width, image.height);
+        const value = masked ? null : bilinear(coarse[band], sampleCols.length, sampleRows.length, latticeCol, latticeRow, nodata);
         if (asByte) {
           const byte = value == null ? 0 : Math.round(value);
           (planes[band] as Uint8Array)[dest] = Math.max(0, Math.min(255, byte));
@@ -566,34 +574,33 @@ async function paintPreviewFromTiles(
   }
 }
 
-function bilinearFromTiles(
-  sample: (band: number, col: number, row: number) => number,
-  band: number,
-  col: number,
-  row: number,
-  nodata: number | null,
-  width: number,
-  height: number,
-) {
-  if (width <= 0 || height <= 0) return null;
-  const c = Math.max(0, Math.min(width - 1, col));
-  const r = Math.max(0, Math.min(height - 1, row));
-  const c0 = Math.floor(c);
-  const r0 = Math.floor(r);
-  const c1 = Math.min(width - 1, c0 + 1);
-  const r1 = Math.min(height - 1, r0 + 1);
-  const v00 = sample(band, c0, r0);
-  const v10 = sample(band, c1, r0);
-  const v01 = sample(band, c0, r1);
-  const v11 = sample(band, c1, r1);
-  if ([v00, v10, v01, v11].some((value) => isNoData(value, nodata))) {
-    const finite = [v00, v10, v01, v11].filter((value) => !isNoData(value, nodata));
-    if (!finite.length) return null;
-    return finite.reduce((sum, value) => sum + value, 0) / finite.length;
+function lattice(start: number, end: number, stride: number) {
+  const values: number[] = [];
+  for (let value = start; value < end; value += stride) values.push(value);
+  if (!values.length || values[values.length - 1] !== end - 1) values.push(end - 1);
+  return values;
+}
+
+function latticeCoord(axis: number[], source: number) {
+  if (axis.length <= 1) return 0;
+  if (source <= axis[0]) return 0;
+  if (source >= axis[axis.length - 1]) return axis.length - 1;
+  let low = 0;
+  let high = axis.length - 1;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (axis[mid] <= source) low = mid;
+    else high = mid;
   }
-  const tx = c - c0;
-  const ty = r - r0;
-  return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  const span = axis[high] - axis[low] || 1;
+  return low + (source - axis[low]) / span;
+}
+
+function tileSample(tile: CachedTile, band: number, col: number, row: number, tileWidth: number, tileHeight: number) {
+  const src = tile.planes[band] ?? tile.planes[0];
+  const localC = Math.max(0, Math.min(tile.width - 1, Math.round((col % tileWidth) / (tile.scaleX ?? 1))));
+  const localR = Math.max(0, Math.min(tile.height - 1, Math.round((row % tileHeight) / (tile.scaleY ?? 1))));
+  return src[localR * tile.width + localC];
 }
 
 function paintPreview(
