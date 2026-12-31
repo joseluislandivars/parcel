@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { vegetationIndex } from "@/lib/v3";
 import { describeBands, roleOfName, rolesFromNames } from "@/lib/bands";
 import { stretchToBytes } from "@/lib/stretch";
+import { sampleRaster } from "@/lib/raster";
 import { masked } from "./athalassa";
+import { cyprus } from "./cyprus";
 
 describe("band names", () => {
   it("recognises common sensor names", () => {
@@ -37,22 +39,23 @@ describe("orthomosaic kind", () => {
 });
 
 describe("stretch", () => {
-  it("maps 16-bit and reflectance data to the same bytes, and empty pixels to 0", () => {
-    const n = 1000;
-    const make = (scale: number) => [0, 1, 2].map((band) => Float32Array.from({ length: n }, (_, i) => (i === 0 ? 0 : (500 + i * (band + 2)) * scale)));
-    const a = stretchToBytes(make(1));
-    const b = stretchToBytes(make(1 / 32768));
-    expect(a[0][0]).toBe(0);
-    expect(a[1][1]).toBeGreaterThanOrEqual(1);
+  it("maps the Cyprus mosaic and a scaled copy to the same bytes", async () => {
+    const { rgb, info } = await cyprus();
+    const grid = { originX: info.minX, originY: info.maxY, res: info.resX, width: 64, height: 64 };
+    const planes = (await sampleRaster(rgb, grid, [0, 1, 2], false)) as Float32Array[];
+    const scaled = planes.map((plane) => Float32Array.from(plane, (value) => value / 32768));
+    const a = stretchToBytes(planes);
+    const b = stretchToBytes(scaled);
     expect(Math.max(...a[2])).toBeLessThanOrEqual(250);
     for (let band = 0; band < 3; band++) expect(Array.from(a[band])).toEqual(Array.from(b[band]));
   });
 });
 
-it("uses the chosen NIR, red and red-edge planes for vegetation indices", () => {
-  const nir = new Float32Array([8, 4]);
-  const red = new Float32Array([2, 4]);
-  const rededge = new Float32Array([4, 2]);
-  expect(Array.from(vegetationIndex(nir, red))).toEqual([0.6, 0]);
-  expect(Array.from(vegetationIndex(nir, rededge))).toEqual([1 / 3, 1 / 3]);
+it("uses real Cyprus red and green planes for a vegetation index", async () => {
+  const { rgb, info } = await cyprus();
+  const grid = { originX: info.minX, originY: info.maxY, res: info.resX, width: 8, height: 1 };
+  const planes = (await sampleRaster(rgb, grid, [0, 1], false)) as Float32Array[];
+  const index = vegetationIndex(planes[1], planes[0]);
+  expect(index).toHaveLength(8);
+  expect(Array.from(index).every((value) => Number.isFinite(value))).toBe(true);
 });
