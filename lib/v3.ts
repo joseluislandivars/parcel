@@ -6,6 +6,7 @@ type Rgb = [Uint8Array, Uint8Array, Uint8Array];
 
 export type V3Result = {
   shifts: PlotShift[];
+  baseline?: PlotShift[];
   method: "dtm" | "rolling" | "chm";
   methodDetail: string;
   alleyMedian: number;
@@ -93,8 +94,12 @@ export function fitV3(input: {
   chm = clip(chm ?? sub(z, lowPct(zf, H, W, res, 3)), -0.2, 2);
 
   const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
-  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot, { r, g, b });
-  return { shifts, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
+  const baseline: PlotShift[] = [];
+  const scale = input.metrePerUnit ?? 1;
+  const terrain = !input.spectral && scale === 1 ? { chm, valid } : null;
+  const shifts = stageFit(feature.f, plots, allPlots, grid, params, scale, input.protect !== false,
+    input.onPlot, { r, g, b }, terrain, baseline);
+  return { shifts, baseline: input.protect === false ? baseline : undefined, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
 }
 
 function planes(rgb: Rgb) {
@@ -389,7 +394,96 @@ function distanceToEdges(x: number, y: number, edges: (readonly [number[], numbe
   return best;
 }
 
-function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }): PlotShift[] {
+type Bands = { r: Float64Array; g: Float64Array; b: Float64Array };
+type ShadowFit = { du: number; reach: number; shaded: boolean };
+const sun = { azimuth: 86.8, elevation: 51 };
+
+// A second, independent along-row profile. Sample beyond both old fit windows
+// so even a displaced Stage 1 centre can see the sunlit end and adjacent soil.
+function shadowEndFit(axis: Axis, grid: Grid, bands: Bands, chm: Float64Array, valid: Uint8Array, params: Params): ShadowFit | null {
+  const rad = Math.PI / 180;
+  const projection = Math.sin(sun.azimuth * rad) * axis.ux + Math.cos(sun.azimuth * rad) * axis.uy;
+  if (projection < 0.7 || axis.L < 1 || grid.res > 0.05) return null;
+  const step = 0.02, half = axis.L / 2, window = params.edgeWin + params.clampU;
+  const us = range(-half - window - 0.24, half + window + 0.24, step);
+  const green = new Float64Array(us.length);
+  const soil = new Float64Array(us.length).fill(NaN);
+  const heights: number[] = [], body: number[] = [];
+  for (let i = 0; i < us.length; i++) {
+    const core = Math.abs(us[i]) <= 0.3 * axis.L;
+    const background: number[] = [];
+    let count = 0, plants = 0;
+    for (let lane = -4; lane <= 4; lane++) {
+      const v = lane * 0.075 * axis.W;
+      const x = axis.cx + us[i] * axis.ux + v * axis.vx;
+      const y = axis.cy + us[i] * axis.uy + v * axis.vy;
+      const col = Math.floor((x - grid.originX) / grid.res);
+      const row = Math.floor((grid.originY - y) / grid.res);
+      if (row < 0 || col < 0 || row >= grid.height || col >= grid.width) continue;
+      const k = row * grid.width + col;
+      if (!valid[k]) continue;
+      const r = bands.r[k], g = bands.g[k], b = bands.b[k];
+      count++;
+      if (2 * g - r - b > 20) {
+        plants++;
+        if (core && Number.isFinite(chm[k])) heights.push(chm[k]);
+      } else background.push((r + g + b) / 3);
+    }
+    if (count < 7) { green[i] = NaN; continue; }
+    green[i] = plants / count;
+    if (core) body.push(green[i]);
+    if (background.length >= 4) soil[i] = median(background);
+  }
+  const cover = median(body);
+  const reach = quantile(heights, 0.85) * projection / Math.tan(sun.elevation * rad);
+  if (!(cover >= 0.25 && reach >= 0.08) || body.length * step < 0.45 * axis.L) return null;
+
+  // Fit each drop in green cover locally. The dark non-green tail contributes
+  // no canopy, and a neighboring plot beyond the alley cannot extend this fit.
+  const profile = gaussian1d(green, 0.04 / step);
+  function edge(side: -1 | 1) {
+    let best = -1, score = 0;
+    for (let i = 10; i < us.length - 10; i++) {
+      if (Math.abs(us[i] - side * half) > window) continue;
+      let inside = 0, outside = 0;
+      for (let j = 1; j <= 8; j++) {
+        inside += profile[i - side * j] / 8;
+        outside += profile[i + side * j] / 8;
+      }
+      if (inside < 0.55 * cover || outside > 0.5 * cover) continue;
+      const drop = inside - outside;
+      if (drop > score && drop >= Math.max(0.18, 0.35 * cover)) {
+        best = i;
+        score = drop;
+      }
+    }
+    return best;
+  }
+  const west = edge(-1), east = edge(1);
+  if (west < 0 || east <= west || Math.abs(us[east] - us[west] - axis.L) > 2 * params.widthTol) return null;
+
+  // Require contiguous shaded soil immediately west of the fitted canopy,
+  // compared to exposed soil at the opposite end. Missing pixels never vote.
+  const du = (us[west] + us[east]) / 2;
+  if (Math.abs(du) > params.clampU) return null;
+  const n = Math.min(10, Math.floor(reach / step));
+  const lit = Array.from(soil.slice(east + 1, east + n + 1)).filter(Number.isFinite);
+  if (lit.length < Math.ceil(n / 2)) return null;
+  const reference = median(lit);
+  const dark = Math.min(reference * 0.78, reference - 18);
+  let run = 0;
+  for (let j = 1; j <= n; j++) {
+    run = soil[west - j] <= dark ? run + 1 : 0;
+    if (run >= 3) return { du, reach, shaded: true };
+  }
+  return { du, reach, shaded: false };
+}
+
+function stageFit(
+  f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params,
+  metrePerUnit: number, protect: boolean, onPlot: ((done: number, total: number) => void) | undefined,
+  rgb: Bands, terrain: { chm: Float64Array; valid: Uint8Array } | null, baseline: PlotShift[],
+): PlotShift[] {
   const byRow = new Map<number, Plot[]>();
   for (const plot of plots) {
     const row = plot.row ?? 1;
@@ -417,7 +511,8 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     const fu = stepFit(prof.us, prof.Pu, -axis.L / 2, axis.L / 2, null, params, edgeU);
     const fv = stepFit(prof.vs, prof.Pv, -axis.W / 2, axis.W / 2, null, params, edgeV);
     onPlot?.(plotIndex + 1, plots.length);
-    return { plot, axis, prof, fu, fv, edgeU, edgeV, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
+    const shadow = terrain ? shadowEndFit(axis, grid, rgb, terrain.chm, terrain.valid, params) : null;
+    return { plot, axis, shadow, prof, fu, fv, edgeU, edgeV, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
   });
   const bwRow = new Map<number, number>();
   const blRow = new Map<number, number>();
@@ -491,7 +586,39 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
       flag: item.flag.length ? item.flag.join(";") : "ok",
     };
   });
-  return protect ? protectPlotShifts(allPlots, proposed, params, metrePerUnit) : proposed;
+  // Freeze the original fits and neighbor decisions, including all row
+  // medians. A shadow refit must never feed back into an unaffected plot.
+  const candidates = rows.map((item) => {
+    const fit = item.shadow;
+    if (!fit?.shaded) return null;
+    const delta = fit.du - item.du;
+    if (delta <= 0.01 || delta > Math.min(fit.reach, params.clampU)) return null;
+    return fit.du;
+  });
+  // Compare like with like. A clear pair of green ends can support a
+  // neighbor's fit even when this plot has no shadow and stays fixed.
+  const peers = rows.map((item) => ({
+    plot: item.plot,
+    du: item.shadow?.du ?? (item.uOk && !item.flag.includes("u_nb_outlier") ? item.du : null),
+  }));
+  const adjusted = proposed.map((shift, i) => {
+    const du = candidates[i];
+    if (du == null) return shift;
+    const item = rows[i], col = item.plot.col ?? 0;
+    const nearby = peers.filter((p) => p.du != null && p.plot.id !== shift.id && (p.plot.row ?? 1) === shift.row)
+      .sort((a, b) => Math.abs((a.plot.col ?? 0) - col) - Math.abs((b.plot.col ?? 0) - col))
+      .slice(0, 4).map((p) => p.du!);
+    if (nearby.length < 2) return shift;
+    const centre = median(nearby);
+    const spread = nearby.length >= 3 ? 1.4826 * median(nearby.map((v) => Math.abs(v - centre))) : 0;
+    if (Math.abs(du - centre) > params.nbTol + Math.min(params.nbTol / 2, spread)) return shift;
+    const delta = du - item.du;
+    const dx = shift.dx + delta * item.axis.ux, dy = shift.dy + delta * item.axis.uy;
+    baseline.push(shift);
+    const flag = item.flag.filter((code) => code !== "u_nb_outlier").join(";") || "ok";
+    return { ...shift, dx, dy, shiftM: Math.hypot(dx, dy), flag };
+  });
+  return protect ? protectPlotShifts(allPlots, adjusted, params, metrePerUnit, undefined, baseline) : adjusted;
 }
 
 type Step = { e1: number; e2: number; contrast: number };
@@ -579,7 +706,7 @@ function subpix(m: Float64Array, h: number, w: number, res: number, limits: Retu
   return { dx, dy };
 }
 
-function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }) {
+function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?: Bands) {
   const st = 0.01;
   const us = range(-axis.L / 2 - expand, axis.L / 2 + expand, st);
   const vs = range(-axis.W / 2 - expand, axis.W / 2 + expand, st);

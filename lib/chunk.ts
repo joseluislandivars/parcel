@@ -22,6 +22,7 @@ export type ChunkRequest = {
 
 export type ChunkResult = {
   shifts: PlotShift[];
+  baseline?: PlotShift[];
   method: ChmMethod;
   alleyMedian: number;
   canopyMedian: number;
@@ -151,7 +152,7 @@ export async function runChunk(
     onPlot,
     onProgress: (_pct, label) => onPhase?.(label),
   });
-  return { shifts: fitted.shifts, method: fitted.method, alleyMedian: fitted.alleyMedian, canopyMedian: fitted.canopyMedian };
+  return { shifts: fitted.shifts, baseline: fitted.baseline, method: fitted.method, alleyMedian: fitted.alleyMedian, canopyMedian: fitted.canopyMedian };
 }
 
 /** Band roles for a chunk request. Validates multispectral choices the same way a full run does. */

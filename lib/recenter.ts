@@ -15,6 +15,7 @@ type Rgb = [Uint8Array, Uint8Array, Uint8Array];
 
 export type RecenterOutput = {
   shifts: PlotShift[];
+  baseline?: PlotShift[];
   method: ChmMethod;
   alleyMedian: number;
   canopyMedian: number;
@@ -60,7 +61,7 @@ export function recenterField(input: {
   progress(93, "Fitting plot edges");
   const warnings = runWarnings(fitted.shifts, fitted.alleyMedian);
   if (input.protect !== false) progress(100, "Done");
-  return { shifts: fitted.shifts, method: fitted.method, alleyMedian: fitted.alleyMedian, canopyMedian: fitted.canopyMedian, warnings };
+  return { shifts: fitted.shifts, baseline: fitted.baseline, method: fitted.method, alleyMedian: fitted.alleyMedian, canopyMedian: fitted.canopyMedian, warnings };
 }
 
 export function runWarnings(shifts: PlotShift[], alleyMedian: number): WarningCode[] {

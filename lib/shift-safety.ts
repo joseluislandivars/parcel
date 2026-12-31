@@ -60,8 +60,15 @@ export function acrossLimits(plot: Plot, allPlots: Plot[], clamp: number): { axi
 }
 
 /** Apply constraints to total shifts, including the row-level search, in source CRS units. */
-export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampU" | "clampV" | "nbTol">, metresPerUnit = 1, extent?: { minX: number; minY: number; maxX: number; maxY: number }): PlotShift[] {
-  const shifts = proposed.map((shift) => ({ ...shift, flag: [...new Set(shift.flag.split(";"))].join(";") }));
+export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampU" | "clampV" | "nbTol">, metresPerUnit = 1, extent?: { minX: number; minY: number; maxX: number; maxY: number }, baseline: PlotShift[] = []): PlotShift[] {
+  const outside = (plot: Plot, dx: number, dy: number) => extent && plot.rings[0].some(([x, y]) =>
+    x + dx < Math.min(x, extent.minX) || x + dx > Math.max(x, extent.maxX) ||
+    y + dy < Math.min(y, extent.minY) || y + dy > Math.max(y, extent.maxY));
+  const originals = new Map(baseline.map((s) => [s.id, s]));
+  const shifts = proposed.map((candidate) => {
+    const shift = originals.get(candidate.id) ?? candidate;
+    return { ...shift, flag: [...new Set(shift.flag.split(";"))].join(";") };
+  });
   const byId = new Map(shifts.map((shift) => [shift.id, shift]));
   const plotById = new Map(plots.map((plot) => [plot.id, plot]));
   const limits = new Map<string, ReturnType<typeof acrossLimits>>();
@@ -116,9 +123,7 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
       shift.dy += correction * axis.uy;
       flag(shift, "u_clamped");
     }
-    if (extent && plot.rings[0].some(([x, y]) =>
-      x + shift.dx < Math.min(x, extent.minX) || x + shift.dx > Math.max(x, extent.maxX) ||
-      y + shift.dy < Math.min(y, extent.minY) || y + shift.dy > Math.max(y, extent.maxY))) {
+    if (outside(plot, shift.dx, shift.dy)) {
       shift.dx = shift.dy = 0;
       flag(shift, "mosaic_edge");
     }
@@ -152,6 +157,51 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
     if (group.some((s) => Math.abs(s.dx * axis.vx + s.dy * axis.vy - middle) > params.nbTol / metresPerUnit)) {
       for (const shift of group) { if (shift.dx || shift.dy) flag(shift, "v_nb_outlier"); shift.dx = 0; shift.dy = 0; }
     }
+  }
+  // Apply only the along-axis increment on top of the fully protected
+  // baseline. Re-running the whole guard could displace unrelated plots.
+  for (const candidate of proposed) {
+    const before = originals.get(candidate.id), current = byId.get(candidate.id);
+    const plot = plotById.get(candidate.id);
+    if (!before || !current || !plot || current.flag.includes("mosaic_edge")) continue;
+    const axis = limits.get(plot.id)!.axis;
+    const du = (candidate.dx - before.dx) * axis.ux + (candidate.dy - before.dy) * axis.uy;
+    const dv = (candidate.dx - before.dx) * axis.vx + (candidate.dy - before.dy) * axis.vy;
+    const along = current.dx * axis.ux + current.dy * axis.uy;
+    const own = box(plot, axis);
+    // The minimum-area rectangle and the longest polygon edge can differ
+    // slightly after projection. Keep the increment on the protected axis.
+    if (!(du > 0) || Math.abs(dv) > 0.01 * du ||
+        Math.abs(along - before.dx * axis.ux - before.dy * axis.uy) > 1e-8 ||
+        Math.abs(along + du) > Math.min(params.clampU / metresPerUnit, (own.maxU - own.minU) / 2)) continue;
+    const dx = current.dx + du * axis.ux, dy = current.dy + du * axis.uy;
+    if (outside(plot, dx, dy)) continue;
+    const group = rows.get(current.row)!;
+    const rowAxis = limits.get(group[0].id)?.axis;
+    if (rowAxis && group.length > 1) {
+      const across = group.map((s) => s === current ? dx * rowAxis.vx + dy * rowAxis.vy :
+        s.dx * rowAxis.vx + s.dy * rowAxis.vy);
+      const middle = median(across);
+      if (across.some((v) => Math.abs(v - middle) > params.nbTol / metresPerUnit)) continue;
+    }
+    const moved = box(plot, axis, dx, dy);
+    const collides = plots.some((other) => {
+      if (other.id === plot.id) return false;
+      const original = box(other, axis), peer = byId.get(other.id);
+      const allowed = overlap(own, original) + 1e-9 * Math.min(area(own), area(original));
+      if (overlap(moved, original) > allowed) return true;
+      if (!peer || (!peer.dx && !peer.dy)) return false;
+      if (overlap(moved, box(other, axis, peer.dx, peer.dy)) > allowed) return true;
+      // Also protect the neighbor's view of a skewed pair.
+      const reverse = limits.get(other.id)!.axis;
+      const a = box(other, reverse), b = box(plot, reverse);
+      return overlap(box(other, reverse, peer.dx, peer.dy), box(plot, reverse, dx, dy)) >
+        overlap(a, b) + 1e-9 * Math.min(area(a), area(b));
+    });
+    if (collides) continue;
+    current.dx = dx;
+    current.dy = dy;
+    current.flag = current.flag.split(";").filter((code) => code !== "u_nb_outlier").join(";") || "ok";
   }
   for (const shift of shifts) shift.shiftM = Math.hypot(shift.dx, shift.dy) * metresPerUnit;
   return shifts;

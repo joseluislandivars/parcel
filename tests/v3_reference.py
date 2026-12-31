@@ -207,9 +207,14 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         X = cx + UU * uv[0] + VV * vv[0]
         Y = cy + UU * uv[1] + VV * vv[1]
         img = ndimage.map_coordinates(f, [(maxy - Y) / res - 0.5, (X - minx) / res - 0.5], order=1, mode="nearest")
-        return us, vs, img
+        coords = [(maxy - Y) / res - 0.5, (X - minx) / res - 0.5]
+        red, green, blue = [ndimage.map_coordinates(band, coords, order=1, mode="nearest") for band in (r, g, b)]
+        total = red + green + blue
+        with np.errstate(invalid="ignore", divide="ignore"):
+            excess = (3 * green - 2.4 * red - blue) / total
+        return us, vs, img, total / 3, excess
 
-    def stepfit(x, p, lo_exp, hi_exp, wtarget=None):
+    def stepfit(x, p, lo_exp, hi_exp, wtarget=None, balanced=False):
         c1 = np.where(np.abs(x - lo_exp) <= params["edgeWin"])[0]
         c2 = np.where(np.abs(x - hi_exp) <= params["edgeWin"])[0]
         cs = np.r_[0, np.cumsum(p)]
@@ -229,10 +234,17 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
             nout = N - nin
             sout = tot - sin
             sout2 = tot2 - sin2
-            sse = (sin2 - sin**2 / nin) + (sout2 - sout**2 / nout)
+            background = sout2 - sout**2 / nout
+            mean = sout / nout
+            if balanced and i1 > 0:
+                left = cs2[i1] - cs[i1]**2 / i1
+                right = tot2 - cs2[j] - (tot - cs[j])**2 / (N - j)
+                background = (left / i1 + right / (N - j)) * nout / 2
+                mean = (cs[i1] / i1 + (tot - cs[j]) / (N - j)) / 2
+            sse = (sin2 - sin**2 / nin) + background
             k = np.argmin(sse)
             if best is None or sse[k] < best[0]:
-                mi, mo = sin[k] / nin[k], sout[k] / nout[k]
+                mi, mo = sin[k] / nin[k], mean[k]
                 best = (sse[k], x[i1] - st / 2 + st, x[j[k]] - st / 2, mi, mo, np.sqrt(sse[k] / N))
         if best is None:
             return None
@@ -240,12 +252,81 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         return dict(e1=e1, e2=e2, contrast=(mi - mo) / (rs + 1e-6))
 
     def profiles(cx, cy, uv, vv, L, Wd):
-        us, vs, img = sample(cx, cy, uv, vv, L, Wd)
+        us, vs, img, light, excess = sample(cx, cy, uv, vv, L, Wd)
         cu = np.abs(us) <= 0.3 * L
         cv = np.abs(vs) <= 0.3 * Wd
         Pv = ndimage.gaussian_filter1d(img[:, cu].mean(1), 0.03 / st)
-        Pu = ndimage.gaussian_filter1d(img[cv, :].mean(0), 0.03 / st)
+        dark_cut = max(36, 0.62 * np.median(light[cv]))
+        finite = excess[cv][np.isfinite(excess[cv])]
+        green_cut = min(0.12, 0.5 * np.median(finite)) if len(finite) else 0
+        soil = img[(light >= dark_cut) & (excess < green_cut)]
+        alley = np.median(soil) if len(soil) else np.quantile(img, 0.25)
+        shaded = (light < dark_cut) & (~np.isfinite(excess) | (excess < green_cut))
+        Pu = ndimage.gaussian_filter1d(np.where(shaded, alley, img)[cv].mean(0), 0.03 / st)
         return us, vs, Pu, Pv
+
+    def shadow_end_fit(cx, cy, uv, vv, length, width, azimuth=86.8, elevation=51):
+        projection = np.dot(uv, [np.sin(np.deg2rad(azimuth)), np.cos(np.deg2rad(azimuth))])
+        if projection < 0.7 or length < 1 or res > 0.05:
+            return None
+        step, half = 0.02, length / 2
+        window = params["edgeWin"] + params["clampU"]
+        span = half + window + 0.24
+        us = np.arange(-span, span + 1e-9, step)
+        u, v = np.meshgrid(us, np.arange(-4, 5) * 0.075 * width)
+        col = np.floor((cx + u * uv[0] + v * vv[0] - minx) / res).astype(int)
+        row = np.floor((maxy - (cy + u * uv[1] + v * vv[1])) / res).astype(int)
+        h, w = valid.shape
+        inside = (row >= 0) & (row < h) & (col >= 0) & (col < w)
+        k = (row.clip(0, h - 1), col.clip(0, w - 1))
+        good = inside & valid[k]
+        plants = good & (2 * g[k] - r[k] - b[k] > 20)
+        count = good.sum(0)
+        green = np.where(count >= 7, plants.sum(0) / np.maximum(1, count), np.nan)
+        core = np.abs(us) <= 0.3 * length
+        body = green[core & np.isfinite(green)]
+        heights = chm[k][plants & core & np.isfinite(chm[k])]
+        if not len(heights) or len(body) * step < 0.45 * length:
+            return None
+        cover = np.median(body)
+        reach = np.quantile(heights, 0.85) * projection / np.tan(np.deg2rad(elevation))
+        if cover < 0.25 or reach < 0.08:
+            return None
+        profile = ndimage.gaussian_filter1d(green, 0.04 / step)
+
+        def edge(side):
+            best, score = -1, 0
+            for i in np.flatnonzero(np.abs(us - side * half) <= window):
+                offsets = side * np.arange(1, 9)
+                inner, outer = profile[i - offsets].mean(), profile[i + offsets].mean()
+                if inner < 0.55 * cover or outer > 0.5 * cover:
+                    continue
+                drop = inner - outer
+                if drop > score and drop >= max(0.18, 0.35 * cover):
+                    best, score = i, drop
+            return best
+
+        west, east = edge(-1), edge(1)
+        if west < 0 or east <= west or abs(us[east] - us[west] - length) > 2 * params["widthTol"]:
+            return None
+        du = (us[west] + us[east]) / 2
+        if abs(du) > params["clampU"]:
+            return None
+        background = np.ma.array(bright[k], mask=~good | plants)
+        soil = np.ma.median(background, axis=0).filled(np.nan)
+        soil[(count < 7) | (background.count(axis=0) < 4)] = np.nan
+        n = min(10, int(reach / step))
+        lit = soil[east + 1:east + n + 1]
+        if np.isfinite(lit).sum() < np.ceil(n / 2):
+            return None
+        reference = np.nanmedian(lit)
+        dark = min(reference * 0.78, reference - 18)
+        run = 0
+        for j in range(1, n + 1):
+            run = run + 1 if soil[west - j] <= dark else 0
+            if run >= 3:
+                return du, reach, True
+        return du, reach, False
 
     recs = []
     prof = {}
@@ -255,10 +336,13 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         uv, L, Wd = axes(gm)
         vv = np.array([-uv[1], uv[0]])
         us, vs, Pu, Pv = profiles(c.x, c.y, uv, vv, L, Wd)
-        fv = stepfit(vs, Pv, -Wd / 2, Wd / 2)
-        fu = stepfit(us, Pu, -L / 2, L / 2)
-        prof[p["i"]] = (us, vs, Pu, Pv, uv, vv, L, Wd)
-        recs.append(dict(i=p["i"], row=p["row"], col=p["col"], id=p["id"], L=L, Wd=Wd, ux=uv[0], uy=uv[1],
+        cols = [q["col"] for q in plots if q["row"] == p["row"]]
+        edge_u = len(cols) > 1 and p["col"] in (min(cols), max(cols))
+        edge_v = len(rows) > 1 and p["row"] in (rows[0], rows[-1])
+        fv = stepfit(vs, Pv, -Wd / 2, Wd / 2, balanced=edge_v)
+        fu = stepfit(us, Pu, -L / 2, L / 2, balanced=edge_u)
+        prof[p["i"]] = (us, vs, Pu, Pv, uv, vv, L, Wd, edge_u, edge_v)
+        recs.append(dict(shadow=shadow_end_fit(c.x, c.y, uv, vv, L, Wd), i=p["i"], row=p["row"], col=p["col"], id=p["id"], L=L, Wd=Wd, ux=uv[0], uy=uv[1],
                          wv0=(fv["e2"] - fv["e1"]) if fv else np.nan, wu0=(fu["e2"] - fu["e1"]) if fu else np.nan))
     # row medians
     by_row = {}
@@ -267,19 +351,19 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
     for recs_r in by_row.values():
         bw = np.nanmedian([r["wv0"] for r in recs_r])
         bl = np.nanmedian([r["wu0"] for r in recs_r])
-        for r in recs_r:
-            r["bw_row"] = bw
-            r["bl_row"] = bl
+        for member in recs_r:
+            member["bw_row"] = bw
+            member["bl_row"] = bl
     out = []
     for rec in recs:
         i = rec["i"]
-        us, vs, Pu, Pv, uv, vv, L, Wd = prof[i]
+        us, vs, Pu, Pv, uv, vv, L, Wd, edge_u, edge_v = prof[i]
         bw, bl = rec["bw_row"], rec["bl_row"]
-        fv = stepfit(vs, Pv, -bw / 2, bw / 2, bw) if np.isfinite(bw) else None
-        fu = stepfit(us, Pu, -bl / 2, bl / 2, bl) if np.isfinite(bl) else None
+        fv = stepfit(vs, Pv, -bw / 2, bw / 2, bw, edge_v) if np.isfinite(bw) else None
+        fu = stepfit(us, Pu, -bl / 2, bl / 2, bl, edge_u) if np.isfinite(bl) else None
         if fv is None or fu is None:
-            fv = fv or stepfit(vs, Pv, -Wd / 2, Wd / 2)
-            fu = fu or stepfit(us, Pu, -L / 2, L / 2)
+            fv = fv or stepfit(vs, Pv, -Wd / 2, Wd / 2, balanced=edge_v)
+            fu = fu or stepfit(us, Pu, -L / 2, L / 2, balanced=edge_u)
         rec["fu"] = fu
         rec["fv"] = fv
         rec["u_e1"] = fu["e1"] if fu else np.nan
@@ -319,11 +403,37 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
                     if rec[f"acc_{ax}"]:
                         rec["flag"] += f"{ax}_nb_outlier;"
                     rec[f"d{ax}"] = rmed
+    # Compare frozen proposals, so applying a refit cannot alter a control.
+    for group in by_row.values():
+        candidates, peers = {}, {}
+        for rec in group:
+            if rec["acc_u"] and "u_nb_outlier" not in rec["flag"]:
+                peers[rec["i"]] = rec["du"]
+            if rec["shadow"] is None:
+                continue
+            du, reach, shaded = rec["shadow"]
+            peers[rec["i"]] = du
+            if shaded and 0.01 < du - rec["du"] <= min(reach, params["clampU"]):
+                candidates[rec["i"]] = du
+        for rec in group:
+            if rec["i"] not in candidates:
+                continue
+            du = candidates[rec["i"]]
+            others = [p for p in group if p["i"] != rec["i"] and p["i"] in peers]
+            others.sort(key=lambda p: abs(p["col"] - rec["col"]))
+            nearby = np.array([peers[p["i"]] for p in others[:4]])
+            if len(nearby) < 2:
+                continue
+            centre = np.median(nearby)
+            spread = 1.4826 * np.median(np.abs(nearby - centre)) if len(nearby) >= 3 else 0
+            if abs(du - centre) <= params["nbTol"] + min(params["nbTol"] / 2, spread):
+                rec["du"] = du
+                rec["flag"] = rec["flag"].replace("u_nb_outlier;", "")
     results = []
     for rec in recs:
         dx = s1[rec["i"]][0] + rec["du"] * rec["ux"] - rec["dv"] * rec["uy"]
         dy = s1[rec["i"]][1] + rec["du"] * rec["uy"] + rec["dv"] * rec["ux"]
-        results.append(dict(id=rec["id"], dx=dx, dy=dy, shift_m=float(np.hypot(dx, dy)), flag=rec["flag"] or "ok", method=method))
+        results.append(dict(id=rec["id"], dx=dx, dy=dy, shift_m=float(np.hypot(dx, dy)), flag=rec["flag"].rstrip(";") or "ok", method=method))
     return results, method
 
 
