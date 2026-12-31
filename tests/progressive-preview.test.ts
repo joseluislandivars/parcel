@@ -31,10 +31,16 @@ it.each(["lzw", "jpeg"])("progressively samples a tiled %s mosaic without changi
   }
 });
 
-it("rejects truncated LZW instead of recycling pixels from the preceding tile", () => {
-  const decode = lzwReader(1);
-  expect(decode(Uint8Array.of(0x80, 0x10, 0x40))[0]).toBe(65);
-  expect(() => decode(Uint8Array.of(0x80))).toThrow(/incomplete/i);
+it("rejects a truncated Cyprus LZW tile instead of recycling pixels from the preceding tile", async () => {
+  const bytes = readFileSync("public/sample/mosaic.tif");
+  const tiff = await fromArrayBuffer(Uint8Array.from(bytes).buffer);
+  const image = await tiff.getImage();
+  const offsets = image.fileDirectory.actualizedFields.get(324) as unknown as Uint32Array;
+  const counts = image.fileDirectory.actualizedFields.get(325) as unknown as Uint32Array;
+  const tile = bytes.subarray(offsets[0], offsets[0] + counts[0]);
+  const decode = lzwReader(image.getTileWidth() * image.getTileHeight() * image.getSamplesPerPixel());
+  expect(decode(tile).length).toBe(image.getTileWidth() * image.getTileHeight() * image.getSamplesPerPixel());
+  expect(() => decode(tile.subarray(0, 1))).toThrow(/incomplete/i);
 });
 
 it("samples a cropped window of the masked trial across Predictor-2 tiles", async () => {

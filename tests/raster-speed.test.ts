@@ -6,18 +6,17 @@ import { chooseOverview, levelResolution, sampleRaster } from "@/lib/raster";
 import { trial } from "./athalassa";
 
 describe("overview selection", () => {
-  it("picks the closest level that is not coarser than the request", () => {
-    const images = [
-      { resX: 0.004, resY: 0.004 },
-      { resX: 0.008, resY: 0.008 },
-      { resX: 0.016, resY: 0.016 },
-      { resX: 0.032, resY: 0.032 },
-      { resX: 0.064, resY: 0.064 },
-    ];
-    expect(levelResolution(chooseOverview(images, 0.025))).toBeCloseTo(0.016);
-    expect(levelResolution(chooseOverview(images, 0.016))).toBeCloseTo(0.016);
-    expect(levelResolution(chooseOverview(images, 0.01))).toBeCloseTo(0.008);
-    expect(levelResolution(chooseOverview(images, 0.002))).toBeCloseTo(0.004);
+  it("picks the closest real overview that is not coarser than the request", async () => {
+    const { masked } = await import("./athalassa");
+    const { openRaster } = await import("@/lib/raster");
+    const session = await openRaster(masked());
+    const images = session.images;
+    expect(images.length).toBeGreaterThan(1);
+    const native = levelResolution(images[0]);
+    const coarser = levelResolution(images[1]);
+    expect(levelResolution(chooseOverview(images, native))).toBeCloseTo(native);
+    expect(levelResolution(chooseOverview(images, (native + coarser) / 2))).toBeCloseTo(native);
+    expect(levelResolution(chooseOverview(images, coarser))).toBeCloseTo(coarser);
   });
 
   it("matches full-grid fitting on real plot windows", async () => {
