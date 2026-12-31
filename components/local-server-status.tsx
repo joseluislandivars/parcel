@@ -1,89 +1,156 @@
 "use client";
 
-import { CircleAlert } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
-import { useFill, useT } from "@/components/locale";
-import {
-  localServerStopped,
-  servedLocally,
-  setLocalServerStopped,
-  subscribeLocalServer,
-} from "@/lib/local-server";
 
-const APP = "Parcel";
+const APP_NAME = "Parcel";
+const POLL_MS = 5000;
+const TIMEOUT_MS = 3000;
+const FAIL_LIMIT = 2;
 
-export function useLocalServerStopped() {
-  return useSyncExternalStore(subscribeLocalServer, localServerStopped, () => false);
+type Locale = "en" | "es" | "pt";
+
+const TEXT: Record<Locale, { title: string; body: string; reload: string }> = {
+  en: {
+    title: `${APP_NAME} stopped running`,
+    body: `The terminal window that runs ${APP_NAME} was closed, so this page can no longer process files. Open the ${APP_NAME} folder and run \`bash start.sh\` (macOS) or \`Start.cmd\` (Windows), then reload this page.`,
+    reload: "Reload page",
+  },
+  es: {
+    title: `${APP_NAME} dejó de ejecutarse`,
+    body: `Se cerró la ventana de terminal que ejecuta ${APP_NAME}, así que esta página ya no puede procesar archivos. Abre la carpeta de ${APP_NAME} y ejecuta \`bash start.sh\` (macOS) o \`Start.cmd\` (Windows), luego vuelve a cargar esta página.`,
+    reload: "Recargar página",
+  },
+  pt: {
+    title: `${APP_NAME} parou de executar`,
+    body: `A janela do terminal que executa o ${APP_NAME} foi fechada, então esta página não pode mais processar arquivos. Abra a pasta do ${APP_NAME} e execute \`bash start.sh\` (macOS) ou \`Start.cmd\` (Windows), depois recarregue esta página.`,
+    reload: "Recarregar página",
+  },
+};
+
+let stopped = false;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
 }
 
-async function healthy() {
-  const response = await fetch("/api/local-health", {
-    cache: "no-store",
-    signal: AbortSignal.timeout(3000),
-  });
-  if (!response.ok) return false;
-  const body = (await response.json()) as { ok?: boolean };
-  return body.ok === true;
+function setStopped(next: boolean) {
+  if (stopped === next) return;
+  stopped = next;
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.localServer = next ? "stopped" : "ok";
+  }
+  emit();
+}
+
+export function subscribeLocalServer(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function subscribe(listener: () => void) {
+  return subscribeLocalServer(listener);
+}
+
+export function useLocalServerStopped() {
+  return useSyncExternalStore(subscribe, () => stopped, () => false);
+}
+
+export function getLocalServerStopped() {
+  return stopped;
+}
+
+export function isLocalRuntime() {
+  return typeof window !== "undefined" && isLocalPage();
+}
+
+function isLocalPage() {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+}
+
+function pageLocale(): Locale {
+  const lang = (document.documentElement.lang || navigator.language || "en").toLowerCase();
+  if (lang.startsWith("es")) return "es";
+  if (lang.startsWith("pt")) return "pt";
+  return "en";
+}
+
+async function checkHealth() {
+  try {
+    const response = await fetch("/api/local-health", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) return false;
+    const data = await response.json() as { ok?: boolean };
+    return data.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 export function LocalServerStatus() {
-  const t = useT();
-  const fill = useFill();
-  const stopped = useLocalServerStopped();
+  const halted = useLocalServerStopped();
+  const locale = useSyncExternalStore(
+    (listener) => {
+      const observer = new MutationObserver(listener);
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+      return () => observer.disconnect();
+    },
+    pageLocale,
+    () => "en" as Locale,
+  );
 
   useEffect(() => {
-    if (!servedLocally()) return;
+    if (!isLocalPage()) return;
     let failures = 0;
-    let closed = false;
-    const check = async () => {
-      let ok = false;
-      try {
-        ok = await healthy();
-      } catch {
-        ok = false;
-      }
-      if (closed) return;
+    let cancelled = false;
+    let timer = 0;
+
+    const run = async () => {
+      const ok = await checkHealth();
+      if (cancelled) return;
       if (ok) {
         failures = 0;
-        setLocalServerStopped(false);
-        return;
+        setStopped(false);
+      } else {
+        failures += 1;
+        if (failures >= FAIL_LIMIT) setStopped(true);
       }
-      failures += 1;
-      if (failures >= 2) setLocalServerStopped(true);
     };
-    const onFocus = () => {
-      void check();
-    };
+
+    const onFocus = () => { void run(); };
     const onVisible = () => {
-      if (document.visibilityState === "visible") void check();
+      if (document.visibilityState === "visible") void run();
     };
-    void check();
-    const timer = window.setInterval(() => void check(), 5000);
+
+    void run();
+    timer = window.setInterval(() => { void run(); }, POLL_MS);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      closed = true;
+      cancelled = true;
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
-  if (!stopped) return null;
+  if (!halted) return null;
+  const text = TEXT[locale];
   return (
-    <div className="local-server-banner" role="alert">
-      <CircleAlert size={18} aria-hidden />
+    <div className="local-server-banner banner" role="alert">
+      <svg className="local-server-banner-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
       <div className="local-server-banner-copy">
-        <strong>{fill("{app} stopped running", { app: APP })}</strong>
-        <p>
-          {fill(
-            "The terminal window that runs {app} was closed, so this page can no longer process files. Open the {app} folder and run `bash start.sh` (macOS) or `Start.cmd` (Windows), then reload this page.",
-            { app: APP },
-          )}
-        </p>
+        <strong>{text.title}</strong>
+        <p>{text.body}</p>
       </div>
-      <button type="button" onClick={() => location.reload()}>
-        {t("Reload page")}
+      <button type="button" className="local-server-banner-reload" onClick={() => location.reload()}>
+        {text.reload}
       </button>
     </div>
   );

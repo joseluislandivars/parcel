@@ -94,7 +94,7 @@ describe.sequential("local stopped-server notice", () => {
 
     const health = await fetch(url + "/api/local-health");
     expect(health.headers.get("cache-control")).toBe("no-store");
-    expect(await health.json()).toEqual({ ok: true, app: "Parcel", version: "1.2.4" });
+    expect(await health.json()).toEqual({ ok: true, app: "Parcel", version: "1.2.5" });
 
     browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });

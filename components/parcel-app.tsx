@@ -10,8 +10,7 @@ import { factor, guidance, inputText, type Unit } from "@/lib/units";
 import { AreaPill } from "@/components/area-pill";
 import { summarizeAreas } from "@/lib/area-pill";
 import { LocalRun } from "@/components/local-run";
-import { useLocalServerStopped } from "@/components/local-server-status";
-import { localServerStopped, subscribeLocalServer } from "@/lib/local-server";
+import { getLocalServerStopped, subscribeLocalServer, useLocalServerStopped } from "@/components/local-server-status";
 import { LanguageToggle, useDocumentLanguage, useT } from "@/components/locale";
 import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
@@ -92,7 +91,7 @@ export function ParcelApp() {
 
   useEffect(() => {
     const unsubscribe = subscribeLocalServer(() => {
-      if (!localServerStopped()) return;
+      if (!getLocalServerStopped()) return;
       workerRef.current?.terminate();
       workerRef.current = null;
       setRunning(false);
