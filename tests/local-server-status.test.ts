@@ -94,7 +94,7 @@ describe.sequential("local stopped-server notice", () => {
 
     const health = await fetch(url + "/api/local-health");
     expect(health.headers.get("cache-control")).toBe("no-store");
-    expect(await health.json()).toEqual({ ok: true, app: "Parcel", version: "1.2.5" });
+    expect(await health.json()).toEqual({ ok: true, app: "Parcel", version: "1.2.6" });
 
     browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
@@ -102,7 +102,7 @@ describe.sequential("local stopped-server notice", () => {
     await page.goto(url);
     await page.getByText("Running locally").waitFor();
     await loadSample(page);
-    expect(await page.locator(".local-server-banner").count()).toBe(0);
+    expect(await page.getByRole("alert").filter({ hasText: "Parcel stopped running" }).count()).toBe(0);
 
     await page.getByRole("button", { name: "Align plots", exact: true }).click();
     await page.getByRole("button", { name: "Cancel", exact: true }).waitFor();
