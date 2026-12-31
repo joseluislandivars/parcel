@@ -13,7 +13,7 @@ export function setLocalServerStopped(next: boolean) {
 
 export function subscribeLocalServer(listener: () => void) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => { listeners.delete(listener); };
 }
 
 export function servedLocally() {
