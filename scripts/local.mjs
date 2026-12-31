@@ -1,7 +1,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync, globSync } from "node:fs";
-import { createServer } from "node:net";
+import { existsSync, readFileSync, writeFileSync, globSync, unlinkSync } from "node:fs";
+import { createServer, connect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { localPort } from "./port.mjs";
@@ -29,22 +29,44 @@ async function start() {
   const lock = createServer();
   const key = createHash("sha256").update(process.cwd()).digest("hex").slice(0, 16);
   const socket = windows ? "\\\\.\\pipe\\setup-" + key : "/tmp/setup-" + key + ".sock";
-  await new Promise((resolve, reject) => {
-    lock.once("error", () => reject(new Error("This folder is already open. Check the other terminal window.")));
-    lock.listen(socket, () => { lock.unref(); resolve(); });
+  const alreadyOpen = () => new Error("This folder is already open. Check the other terminal window.");
+  const listen = () => new Promise((resolve, reject) => {
+    const fail = (error) => reject(error);
+    lock.once("error", fail);
+    lock.listen(socket, () => { lock.off("error", fail); lock.unref(); resolve(); });
   });
+  try {
+    await listen();
+  } catch (error) {
+    // A killed run can leave the Unix socket behind. Probe it before treating the folder as open.
+    if (windows || error.code !== "EADDRINUSE") throw alreadyOpen();
+    const live = await new Promise((resolve) => {
+      const client = connect(socket);
+      client.once("connect", () => { client.destroy(); resolve(true); });
+      client.once("error", (connectError) => {
+        resolve(connectError.code !== "ECONNREFUSED" && connectError.code !== "ENOENT");
+      });
+    });
+    if (live) throw alreadyOpen();
+    try { unlinkSync(socket); } catch (unlinkError) {
+      if (unlinkError.code !== "ENOENT") throw alreadyOpen();
+    }
+    try { await listen(); } catch { throw alreadyOpen(); }
+  }
   // Install handlers before setup so a normal stop during npm or the build
   // also releases the folder lock. The shell execs this process on macOS.
   let server;
   let stopping = false;
+  const closeLock = () => { if (lock.listening) lock.close(); };
   const stop = () => {
     stopping = true;
     if (server) server.kill();
-    else lock.close();
+    closeLock();
   };
-  process.once("exit", () => lock.close());
+  process.once("exit", closeLock);
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
+  process.once("SIGHUP", stop);
   const stamp = "node_modules/.installed-local";
   const dependencies = fingerprint(["package*.json", "scripts/copy-*.mjs"]);
   if (!existsSync(next) || !existsSync(stamp) || readFileSync(stamp, "utf8") !== dependencies) {
@@ -62,7 +84,7 @@ async function start() {
   const url = "http://127.0.0.1:" + port;
   if (stopping) return;
   server = spawn(process.execPath, [next, "start", "-H", "127.0.0.1", "-p", String(port)], { stdio: "inherit" });
-  server.once("exit", () => lock.close());
+  server.once("exit", closeLock);
   for (let i = 0; i < 120 && server.exitCode === null && !server.signalCode; i++) {
     await delay(500);
     const response = await fetch(url, { signal: AbortSignal.timeout(4000) }).catch(() => null);
