@@ -406,19 +406,51 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     for (const plot of group) s1.set(plot.id, shift);
   }
   const rowNumbers = [...new Set(allPlots.map((plot) => plot.row ?? 1))].sort((a, b) => a - b);
-  const first = plots.map((plot, plotIndex) => {
+  const shadowed = new Set<string>();
+  const baselineFirst = plots.map((plot, plotIndex) => {
     const group = allPlots.filter((item) => item.row === plot.row);
     const cols = group.map((item) => item.col ?? 0);
     const edgeU = group.length > 1 && ((plot.col ?? 0) === Math.min(...cols) || (plot.col ?? 0) === Math.max(...cols));
     const edgeV = rowNumbers.length > 1 && ((plot.row ?? 1) === rowNumbers[0] || (plot.row ?? 1) === rowNumbers[rowNumbers.length - 1]);
     const moved = translateRings(plot, s1.get(plot.id)?.dx ?? 0, s1.get(plot.id)?.dy ?? 0);
     const axis = plotAxes(moved);
+    const shadow = rgb ? detectWestEdgeShadow(moved, grid, rgb) : null;
+    if (shadow) shadowed.add(plot.id);
     const prof = profiles(f, grid, axis, params.expand, rgb);
     const fu = stepFit(prof.us, prof.Pu, -axis.L / 2, axis.L / 2, null, params, edgeU);
     const fv = stepFit(prof.vs, prof.Pv, -axis.W / 2, axis.W / 2, null, params, edgeV);
     onPlot?.(plotIndex + 1, plots.length);
-    return { plot, axis, prof, fu, fv, edgeU, edgeV, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
+    return { plot, moved, axis, shadow, prof, fu, fv, edgeU, edgeV, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
   });
+  const baseline = finishStage2(baselineFirst, byRow, s1, allPlots, params, metrePerUnit, protect);
+  if (!shadowed.size) return baseline;
+  const gatedFirst = baselineFirst.map((item) => {
+    if (!item.shadow) return item;
+    const prof = profiles(f, grid, item.axis, params.expand, rgb, item.shadow);
+    const fu = stepFit(prof.us, prof.Pu, -item.axis.L / 2, item.axis.L / 2, null, params, item.edgeU);
+    const fv = stepFit(prof.vs, prof.Pv, -item.axis.W / 2, item.axis.W / 2, null, params, item.edgeV);
+    return { ...item, prof, fu, fv, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
+  });
+  const gated = finishStage2(gatedFirst, byRow, s1, allPlots, params, metrePerUnit, protect);
+  const kept = new Map(baseline.map((shift) => [shift.id, shift]));
+  return gated.map((shift) => {
+    const base = kept.get(shift.id);
+    if (!shadowed.has(shift.id) || !base) return base ?? shift;
+    // Keep the v1.2.6 fit when the west-band correction loses an accepted across-row edge.
+    if (base.flag.split(";").every((flag) => flag !== "v_weak") && shift.flag.split(";").includes("v_weak")) return base;
+    return shift;
+  });
+}
+
+function finishStage2(
+  first: { plot: Plot; axis: Axis; prof: ReturnType<typeof profiles>; fu: Step | null; fv: Step | null; edgeU: boolean; edgeV: boolean; wv0: number; wu0: number }[],
+  byRow: Map<number, Plot[]>,
+  s1: Map<string, { dx: number; dy: number }>,
+  allPlots: Plot[],
+  params: Params,
+  metrePerUnit: number,
+  protect: boolean,
+): PlotShift[] {
   const bwRow = new Map<number, number>();
   const blRow = new Map<number, number>();
   for (const [row, group] of byRow) {
@@ -579,13 +611,17 @@ function subpix(m: Float64Array, h: number, w: number, res: number, limits: Retu
   return { dx, dy };
 }
 
-function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }) {
+type WestShadow = { cut: number; edges: { x1: number; y1: number; x2: number; y2: number }[] };
+
+function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }, westShadow?: WestShadow | null) {
   const st = 0.01;
   const us = range(-axis.L / 2 - expand, axis.L / 2 + expand, st);
   const vs = range(-axis.W / 2 - expand, axis.W / 2 + expand, st);
   const img = new Float64Array(vs.length * us.length);
   const bright = rgb ? new Float64Array(vs.length * us.length) : null;
   const exgr = rgb ? new Float64Array(vs.length * us.length) : null;
+  const xs = westShadow ? new Float64Array(vs.length * us.length) : null;
+  const ys = westShadow ? new Float64Array(vs.length * us.length) : null;
   for (let iv = 0; iv < vs.length; iv++) {
     for (let iu = 0; iu < us.length; iu++) {
       const x = axis.cx + us[iu] * axis.ux + vs[iv] * axis.vx;
@@ -594,6 +630,10 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
       const row = (grid.originY - y) / grid.res - 0.5;
       const i = iv * us.length + iu;
       img[i] = sampleLinear(f, grid.height, grid.width, row, col, true);
+      if (xs && ys) {
+        xs[i] = x;
+        ys[i] = y;
+      }
       if (rgb && bright && exgr) {
         const rv = sampleLinear(rgb.r, grid.height, grid.width, row, col, true);
         const gv = sampleLinear(rgb.g, grid.height, grid.width, row, col, true);
@@ -624,6 +664,8 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
   }
   const darkCut = brightCut.length ? Math.max(36, 0.62 * median(brightCut)) : 0;
   const greenCut = exgCut.length ? Math.min(0.12, 0.5 * median(exgCut)) : 0;
+  const westBand = (i: number) =>
+    !!westShadow && !!bright && !!xs && !!ys && Number.isFinite(bright[i]) && bright[i] < westShadow.cut && nearWestEdge(westShadow.edges, xs[i], ys[i], 0.4);
   const soil: number[] = [];
   if (bright && exgr) {
     for (let i = 0; i < img.length; i++) {
@@ -646,12 +688,94 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
     let sum = 0;
     let count = 0;
     for (let iu = 0; iu < us.length; iu++) if (cu[iu]) {
-      sum += img[iv * us.length + iu];
+      const i = iv * us.length + iu;
+      if (westBand(i)) continue;
+      sum += img[i];
       count += 1;
     }
     Pv[iv] = count ? sum / count : 0;
   }
   return { us, vs, Pu: gaussian1d(Pu, 0.03 / 0.01), Pv: gaussian1d(Pv, 0.03 / 0.01) };
+}
+
+/** West-edge cast shadow: a dark band on the west side beside that plot's own sunlit east side. */
+function detectWestEdgeShadow(plot: Plot, grid: Grid, rgb: { r: Float64Array; g: Float64Array; b: Float64Array }): WestShadow | null {
+  const ring = plot.rings[0];
+  if (!ring || ring.length < 4) return null;
+  const closed = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+  const pts = closed ? ring.slice(0, -1) : ring;
+  if (pts.length < 3) return null;
+  let cx = 0;
+  let cy = 0;
+  for (const [x, y] of pts) {
+    cx += x;
+    cy += y;
+  }
+  cx /= pts.length;
+  cy /= pts.length;
+  const westOut: number[] = [];
+  const eastOut: number[] = [];
+  const eastIn: number[] = [];
+  const edges: WestShadow["edges"] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    let nx = dy / len;
+    let ny = -dx / len;
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2;
+    if ((mx + nx - cx) ** 2 + (my + ny - cy) ** 2 < (mx - nx - cx) ** 2 + (my - ny - cy) ** 2) {
+      nx = -nx;
+      ny = -ny;
+    }
+    if (Math.abs(nx) < 0.45) continue;
+    if (nx < 0) edges.push({ x1, y1, x2, y2 });
+    const steps = Math.max(6, Math.round(len / 0.06));
+    for (let s = 0; s < steps; s++) {
+      const t = (s + 0.5) / steps;
+      const px = x1 + t * dx;
+      const py = y1 + t * dy;
+      if (nx < 0) {
+        westOut.push(sampleBright(rgb, grid, px + nx * 0.08, py + ny * 0.08));
+        westOut.push(sampleBright(rgb, grid, px + nx * 0.15, py + ny * 0.15));
+      } else {
+        eastOut.push(sampleBright(rgb, grid, px + nx * 0.08, py + ny * 0.08));
+        eastOut.push(sampleBright(rgb, grid, px + nx * 0.15, py + ny * 0.15));
+        eastIn.push(sampleBright(rgb, grid, px - nx * 0.12, py - ny * 0.12));
+      }
+    }
+  }
+  const west = median(westOut);
+  const eastSun = Math.max(median(eastOut), median(eastIn));
+  if (!Number.isFinite(west) || !Number.isFinite(eastSun) || westOut.length < 6 || eastOut.length < 6) return null;
+  if (eastSun - west < 18 || west > 0.72 * eastSun || west > 90 || !edges.length) return null;
+  return { cut: west + 0.45 * (eastSun - west), edges };
+}
+
+function nearWestEdge(edges: WestShadow["edges"], x: number, y: number, maxDist: number) {
+  for (const edge of edges) {
+    const dx = edge.x2 - edge.x1;
+    const dy = edge.y2 - edge.y1;
+    const len2 = dx * dx + dy * dy || 1;
+    let t = ((x - edge.x1) * dx + (y - edge.y1) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    const qx = edge.x1 + t * dx;
+    const qy = edge.y1 + t * dy;
+    if (Math.hypot(x - qx, y - qy) <= maxDist) return true;
+  }
+  return false;
+}
+
+function sampleBright(rgb: { r: Float64Array; g: Float64Array; b: Float64Array }, grid: Grid, x: number, y: number) {
+  const col = Math.round((x - grid.originX) / grid.res - 0.5);
+  const row = Math.round((grid.originY - y) / grid.res - 0.5);
+  if (row < 0 || col < 0 || row >= grid.height || col >= grid.width) return NaN;
+  const i = row * grid.width + col;
+  return (rgb.r[i] + rgb.g[i] + rgb.b[i]) / 3;
 }
 
 function stepFit(x: Float64Array, p: Float64Array, lo: number, hi: number, target: number | null, params: Params, balanced = false): Step | null {
