@@ -93,7 +93,7 @@ export function fitV3(input: {
   chm = clip(chm ?? sub(z, lowPct(zf, H, W, res, 3)), -0.2, 2);
 
   const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
-  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot, { r, g, b });
+  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot, { r, g, b }, input.spectral ? undefined : valid);
   return { shifts, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
 }
 
@@ -389,7 +389,129 @@ function distanceToEdges(x: number, y: number, edges: (readonly [number[], numbe
   return best;
 }
 
-function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }): PlotShift[] {
+type Bands = { r: Float64Array; g: Float64Array; b: Float64Array };
+type Green = (i: number) => boolean;
+
+// Trace's normalized ExG, Otsu and Canopeo rules. Bound the histogram
+// sample independently of mosaic size and classify only requested pixels.
+function vegetation(rgb: Bands, valid: Uint8Array): Green {
+  const { r, g, b } = rgb;
+  const exg = (i: number) => (2 * g[i] - r[i] - b[i]) / (r[i] + g[i] + b[i]);
+  const step = Math.max(1, Math.ceil(valid.length / 65536));
+  const sample: number[] = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < valid.length; i += step) {
+    if (!valid[i]) continue;
+    const value = exg(i);
+    sample.push(value);
+    lo = Math.min(lo, value);
+    hi = Math.max(hi, value);
+  }
+  let cut = 0.1;
+  if (hi > lo) {
+    const hist = new Uint32Array(128);
+    let total = 0;
+    for (const x of sample) {
+      const bin = Math.round(127 * (x - lo) / (hi - lo));
+      hist[bin]++;
+      total += bin;
+    }
+    let count = 0, sum = 0, best = -1;
+    for (let j = 0; j < hist.length; j++) {
+      count += hist[j];
+      sum += j * hist[j];
+      const rest = sample.length - count;
+      if (!count || !rest) continue;
+      const score = count * rest * (sum / count - (total - sum) / rest) ** 2;
+      if (score > best) { best = score; cut = lo + j * (hi - lo) / 127; }
+    }
+  }
+  const threshold = Math.max(0.015, 0.85 * cut);
+  return (i) => r[i] < 0.95 * g[i] && b[i] < 0.95 * g[i] &&
+    2 * g[i] - r[i] - b[i] > 20 && exg(i) >= threshold;
+}
+
+// Return a total displacement from the input polygon, never a residual
+// from the row search. Null means missing evidence. Zero means stay put.
+function greenShift(
+  axis: Axis, along: boolean, grid: Grid, valid: Uint8Array, green: Green,
+  params: Params, scale: number, prior: number | null,
+): number | null {
+  const half = (along ? axis.L : axis.W) / 2;
+  const limit = Math.min((along ? params.clampU : params.clampV) / scale, half);
+  const step = Math.max(0.02 / scale, grid.res, half / 2048);
+  if (half < 5 * step || limit <= 0) return null;
+  const radius = Math.max(2, Math.min(Math.round(0.16 / scale / step), Math.floor(half / step / 2)));
+  const tolerance = Math.min(params.widthTol / scale, half * 0.65);
+  const window = limit + Math.min(tolerance, params.edgeWin / scale);
+  const n = Math.ceil((half + window) / step) + radius + 8;
+  const fraction = new Float64Array(2 * n + 1);
+  const body: number[] = [];
+  const lanes = along ? 9 : 25;
+  for (let i = 0; i < fraction.length; i++) {
+    const distance = (i - n) * step;
+    let count = 0, plants = 0;
+    for (let lane = 0; lane < lanes; lane++) {
+      const offset = 0.6 * (lane / (lanes - 1) - 0.5);
+      const u = along ? distance : offset * axis.L;
+      const v = along ? offset * axis.W : distance;
+      const x = axis.cx + u * axis.ux + v * axis.vx;
+      const y = axis.cy + u * axis.uy + v * axis.vy;
+      const col = Math.floor((x - grid.originX) / grid.res);
+      const row = Math.floor((grid.originY - y) / grid.res);
+      if (row < 0 || col < 0 || row >= grid.height || col >= grid.width) continue;
+      const k = row * grid.width + col;
+      if (!valid[k]) continue;
+      count++;
+      if (green(k)) plants++;
+    }
+    fraction[i] = count >= 0.75 * lanes ? plants / count : NaN;
+    if (Math.abs(distance) <= 0.6 * half && Number.isFinite(fraction[i])) body.push(fraction[i]);
+  }
+  const cover = median(body);
+  if (!(cover >= 0.25) || body.length * step < 0.9 * half) return null;
+  const profile = gaussian1d(fraction, Math.min(0.04 / scale / step, radius / 3));
+  function edge(side: number) {
+    let best = NaN, score = 0;
+    for (let i = radius; i < profile.length - radius; i++) {
+      const distance = (i - n) * step;
+      if (Math.abs(distance - side * half) > window) continue;
+      let inside = 0, outside = 0;
+      for (let j = 1; j <= radius; j++) {
+        inside += profile[i - side * j] / radius;
+        outside += profile[i + side * j] / radius;
+      }
+      const drop = inside - outside;
+      if (inside >= 0.55 * cover && outside <= 0.5 * cover && drop > score) {
+        best = distance;
+        score = drop;
+      }
+    }
+    return { best, score };
+  }
+  const left = edge(-1), right = edge(1);
+  const centre = (left.best + right.best) / 2;
+  if (!Number.isFinite(centre) || Math.abs(right.best - left.best - 2 * half) > 2 * tolerance ||
+      Math.abs(centre) > limit + 1e-9) return null;
+  // A height-supported fit can corroborate moderate edges. A conflicting
+  // row estimate cannot drag the candidate away from the green midpoint.
+  const agrees = prior != null && Math.abs(prior - centre) <= params.nbTol / scale;
+  if (Math.min(left.score, right.score) < Math.max(agrees ? 0.15 : 0.22, 0.35 * cover)) return null;
+  if (Math.abs(centre) <= step) return 0;
+
+  // The two edge distances become balanced. Reject a move that loses
+  // vegetation or trades missing imagery for observed canopy.
+  const end = Math.floor(half / step);
+  const direction = Math.sign(centre);
+  let gain = 0;
+  for (let j = 1; j <= Math.round(Math.abs(centre) / step); j++) {
+    gain += fraction[n + direction * (end + j)] - fraction[n - direction * (end + 1 - j)];
+  }
+  return gain >= 0 ? centre : null;
+}
+
+function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void, rgb?: Bands, valid?: Uint8Array): PlotShift[] {
+  const green = valid && rgb ? vegetation(rgb, valid) : null;
   const byRow = new Map<number, Plot[]>();
   for (const plot of plots) {
     const row = plot.row ?? 1;
@@ -446,6 +568,18 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     const vOk = accept(item.fv, vWidth, item.bw);
     let du = uOk && item.fu ? (item.fu.e1 + item.fu.e2) / 2 : 0;
     let dv = vOk && item.fv ? (item.fv.e1 + item.fv.e2) / 2 : 0;
+    if (green && valid) {
+      const base = s1.get(item.plot.id)!;
+      const { ux, uy } = item.axis;
+      const original = { ...item.axis, cx: item.axis.cx - base.dx, cy: item.axis.cy - base.dy };
+      const u = greenShift(original, true, grid, valid, green, params, metrePerUnit,
+        uOk ? base.dx * ux + base.dy * uy + du : null);
+      const v = greenShift(original, false, grid, valid, green, params, metrePerUnit,
+        vOk ? -base.dx * uy + base.dy * ux + dv : null);
+      if (u == null) flag.push("u_weak");
+      if (v == null) flag.push("v_weak");
+      return { ...item, du: u ?? 0, dv: v ?? 0, uOk: u != null, vOk: v != null, flag };
+    }
     if (!uOk) flag.push("u_weak");
     if (!vOk) flag.push("v_weak");
     if (Math.abs(du) > params.clampU) {
@@ -462,14 +596,24 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     for (const group of byRow.values()) {
       const members = rows.filter((item) => group.some((plot) => plot.id === item.plot.id));
       const accepted = members.filter((item) => (axis === "u" ? item.uOk : item.vOk));
+      const reference = green ? accepted.map((item) => ({ ...item })) : accepted;
       const rmed = median(accepted.map((item) => (axis === "u" ? item.du : item.dv)));
       for (const item of members) {
-        const others = accepted.filter((other) => other.plot.id !== item.plot.id);
+        const others = reference.filter((other) => other.plot.id !== item.plot.id);
         if (!others.length) continue;
         const nearest = others.slice().sort((a, b) => Math.abs((a.plot.col ?? 0) - (item.plot.col ?? 0)) - Math.abs((b.plot.col ?? 0) - (item.plot.col ?? 0))).slice(0, 4);
         const med = median(nearest.map((other) => (axis === "u" ? other.du : other.dv)));
         const value = axis === "u" ? item.du : item.dv;
         const ok = axis === "u" ? item.uOk : item.vOk;
+        if (green) {
+          // A neighbor may veto a move but cannot supply a missing one.
+          if (ok && value !== 0 && nearest.length >= 2 && Math.abs(value - med) > params.nbTol / metrePerUnit) {
+            item.flag.push(axis === "u" ? "u_nb_outlier" : "v_nb_outlier");
+            if (axis === "u") item.du = 0;
+            else item.dv = 0;
+          }
+          continue;
+        }
         if (!ok || Math.abs(value - med) > params.nbTol) {
           if (ok) item.flag.push(axis === "u" ? "u_nb_outlier" : "v_nb_outlier");
           if (axis === "u") item.du = Number.isFinite(rmed) ? rmed : 0;
@@ -479,7 +623,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     }
   }
   const proposed = rows.map((item) => {
-    const base = s1.get(item.plot.id) ?? { dx: 0, dy: 0 };
+    const base = green ? { dx: 0, dy: 0 } : s1.get(item.plot.id)!;
     const dx = base.dx + item.du * item.axis.ux - item.dv * item.axis.uy;
     const dy = base.dy + item.du * item.axis.uy + item.dv * item.axis.ux;
     return {
@@ -491,7 +635,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
       flag: item.flag.length ? item.flag.join(";") : "ok",
     };
   });
-  return protect ? protectPlotShifts(allPlots, proposed, params, metrePerUnit) : proposed;
+  return protect ? protectPlotShifts(allPlots, proposed, params, metrePerUnit, undefined, !!green) : proposed;
 }
 
 type Step = { e1: number; e2: number; contrast: number };

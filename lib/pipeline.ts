@@ -107,7 +107,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
   });
   const proposed = new Map(chunks.flatMap((chunk) => chunk.shifts.map((shift) => [shift.id, shift] as const)));
   const ordered = selected.filter((plot) => proposed.has(plot.id)).map((plot) => proposed.get(plot.id)!);
-  const shifts = protectPlotShifts(plots, ordered, input.params, scale, rgbInfo);
+  const shifts = protectPlotShifts(plots, ordered, input.params, scale, rgbInfo, ortho.bands?.nir == null);
   if (rows && shifts.every((shift) => shift.flag === "skipped")) throw new ParcelError("None of those rows are in this boundary.");
   const method = dominantMethod(chunks);
   const alley = median(chunks.map((chunk) => chunk.alleyMedian));

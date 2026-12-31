@@ -60,7 +60,7 @@ export function acrossLimits(plot: Plot, allPlots: Plot[], clamp: number): { axi
 }
 
 /** Apply constraints to total shifts, including the row-level search, in source CRS units. */
-export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampU" | "clampV" | "nbTol">, metresPerUnit = 1, extent?: { minX: number; minY: number; maxX: number; maxY: number }): PlotShift[] {
+export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampU" | "clampV" | "nbTol">, metresPerUnit = 1, extent?: { minX: number; minY: number; maxX: number; maxY: number }, preserveInput = false): PlotShift[] {
   const shifts = proposed.map((shift) => ({ ...shift, flag: [...new Set(shift.flag.split(";"))].join(";") }));
   const byId = new Map(shifts.map((shift) => [shift.id, shift]));
   const plotById = new Map(plots.map((plot) => [plot.id, plot]));
@@ -86,7 +86,14 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
     const middle = median(group.map((s) => s.dx * axis.vx + s.dy * axis.vy));
     for (const shift of group) {
       const value = shift.dx * axis.vx + shift.dy * axis.vy;
-      if (Math.abs(value - middle) > params.nbTol / metresPerUnit) { setAcross(shift, axis, middle); flag(shift, "v_nb_outlier"); }
+      if (Math.abs(value - middle) <= params.nbTol / metresPerUnit) continue;
+      if (preserveInput) {
+        // Never add a row offset to an RGB plot held at its input position.
+        const own = limits.get(shift.id)!.axis;
+        if (Math.abs(shift.dx * own.vx + shift.dy * own.vy) < 1e-10) continue;
+        setAcross(shift, own, 0);
+      } else setAcross(shift, axis, middle);
+      flag(shift, "v_nb_outlier");
     }
   }
   // A row median can exceed an individual plot's safe gap; enforce its own limit again.
@@ -149,7 +156,11 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
     const first = plotById.get(group[0].id); if (!first || group.length < 2) continue;
     const axis = axes(first);
     const middle = median(group.map((s) => s.dx * axis.vx + s.dy * axis.vy));
-    if (group.some((s) => Math.abs(s.dx * axis.vx + s.dy * axis.vy - middle) > params.nbTol / metresPerUnit)) {
+    if (group.some((s) => {
+      const own = limits.get(s.id)?.axis;
+      if (preserveInput && own && Math.abs(s.dx * own.vx + s.dy * own.vy) < 1e-10) return false;
+      return Math.abs(s.dx * axis.vx + s.dy * axis.vy - middle) > params.nbTol / metresPerUnit;
+    })) {
       for (const shift of group) { if (shift.dx || shift.dy) flag(shift, "v_nb_outlier"); shift.dx = 0; shift.dy = 0; }
     }
   }
