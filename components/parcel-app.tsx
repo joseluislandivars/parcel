@@ -11,6 +11,7 @@ import { AreaPill } from "@/components/area-pill";
 import { summarizeAreas } from "@/lib/area-pill";
 import { LocalRun } from "@/components/local-run";
 import { useLocalServerStopped } from "@/components/local-server-status";
+import { localServerStopped, subscribeLocalServer } from "@/lib/local-server";
 import { LanguageToggle, useDocumentLanguage, useT } from "@/components/locale";
 import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
@@ -41,9 +42,9 @@ const PARAM_FIELDS: { key: keyof Params; label: string; step: string }[] = [
 ];
 
 export function ParcelApp() {
-  const stopped = useLocalServerStopped();
   const [unit, setUnit] = useState<Unit>("ft");
   const t = useT();
+  const stopped = useLocalServerStopped();
   useDocumentLanguage();
   const [boundaryFile, setBoundaryFile] = useState<File | null>(null);
   const [rgbFile, setRgbFile] = useState<File | null>(null);
@@ -88,6 +89,18 @@ export function ParcelApp() {
     haltPreviewWorker(previewWorkerRef.current);
     previewWorkerRef.current = null;
   }
+
+  useEffect(() => {
+    const unsubscribe = subscribeLocalServer(() => {
+      if (!localServerStopped()) return;
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      setRunning(false);
+      setProgress(null);
+      stopPreview();
+    });
+    return () => { unsubscribe(); };
+  }, []);
 
   function resumePreviewIfNeeded() {
     if (!previewDoneRef.current && rgbFile) setPreviewNonce((n) => n + 1);
@@ -277,6 +290,7 @@ export function ParcelApp() {
   const image = useMemo(() => inputImage ?? previewImage(result), [inputImage, result]);
 
   async function run() {
+    if (stopped) return;
     if (!boundaryFile || !rgbFile || !dsmFile) {
       toast.error(t("Choose a boundary, an orthomosaic, and a DSM."));
       return;
@@ -352,7 +366,7 @@ export function ParcelApp() {
   }, [result]);
 
   async function download(kind: "csv" | "xlsx" | "geojson" | "shp" | "gpkg") {
-    if (!result) return;
+    if (!result || stopped) return;
     const { plots, crs } = result.boundary;
     if (kind === "csv") saveText("plots_recentered.csv", csvText(result.shifts, plots, unit, crs));
     if (kind === "xlsx") saveBlob("plots_recentered.xlsx", await xlsxBlob(result.shifts, plots, unit, crs));
@@ -385,7 +399,7 @@ export function ParcelApp() {
             </div> : null}
           </div>
         </div>
-        <PreviewStatus statusRef={previewStatusRef} />
+        <PreviewStatus statusRef={previewStatusRef} stopped={stopped} />
       </div>
       <div className="sheet-frame">
         <section className="results-sheet glass flex flex-col rounded-3xl">
@@ -430,18 +444,18 @@ export function ParcelApp() {
                   />
                 </label>
               </div>
-              {suggestions ? <button type="button" className="mt-2 text-xs text-blue" onClick={() => { setResult(null); setEdited(new Set()); setParams((current) => ({ ...current, ...suggestions })); }}>{t("Reset to suggested")}</button> : null}
+              {suggestions ? <button type="button" className="mt-2 text-xs text-blue" disabled={stopped} onClick={() => { setResult(null); setEdited(new Set()); setParams((current) => ({ ...current, ...suggestions })); }}>{t("Reset to suggested")}</button> : null}
             </details>
           </div>
           </fieldset>
           <div className="px-4 pb-3">
             <div className="flex gap-2">
-              <Button className="flex-1" variant={running ? "secondary" : "primary"} disabled={stopped || loading} onClick={running ? stopRun : run}>
+              <Button className="flex-1" variant={running && !stopped ? "secondary" : "primary"} disabled={loading || stopped} onClick={running ? stopRun : run}>
                 {stopped ? t("Stopped") : running ? t("Cancel") : t("Align plots")}
               </Button>
               <Button disabled={loading || running} onClick={clearAll}>{t("Clear")}</Button>
             </div>
-            {stopped ? (
+            {stopped && (running || progress) ? (
               <div role="status" className="mt-3 text-xs text-muted">{t("Stopped")}</div>
             ) : progress ? (
               <div role="status" className="mt-3">
@@ -514,7 +528,7 @@ export function ParcelApp() {
   );
 }
 
-function PreviewStatus({ statusRef }: { statusRef: { current: { set: (percent: number | null) => void } | null } }) {
+function PreviewStatus({ statusRef, stopped }: { statusRef: { current: { set: (percent: number | null) => void } | null }; stopped: boolean }) {
   const t = useT();
   const [percent, setPercent] = useState<number | null>(null);
   useEffect(() => {
@@ -524,7 +538,7 @@ function PreviewStatus({ statusRef }: { statusRef: { current: { set: (percent: n
   if (percent === null) return null;
   return (
     <div role="status" className="glass flex items-center gap-2 self-start rounded-full px-3 py-1.5 text-xs">
-      {percent < 0 ? t("Mosaic preview unavailable. Check the file and its coordinates.") : <>
+      {stopped ? t("Stopped") : percent < 0 ? t("Mosaic preview unavailable. Check the file and its coordinates.") : <>
         {t("Mosaic preview")}
         <div className="h-1 w-16 overflow-hidden rounded-full bg-black/10">
           <div className="h-full bg-blue" style={{ width: percent + "%" }} />
