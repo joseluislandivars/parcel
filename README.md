@@ -11,7 +11,7 @@ Pause after zooming in to see a sharper window on compatible 8-bit RGB GeoTIFFs.
 
 ## Run locally
 
-[Download the Parcel v1.3.0 experiment for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/experiment/parcel-1.3.0.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
+[Download the Parcel v1.3.1 experiment for macOS or Windows](https://github.com/joseluislandivars/parcel/archive/refs/heads/experiment/parcel-1.3.0.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
 
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 - **macOS** — In Finder, right-click the extracted folder, choose **Open in Terminal** and run the command below.
@@ -43,7 +43,9 @@ Each worker reuses decoded imagery between rows of the same run, with up to 96 M
 3. **[Fit the rows and plots](lib/v3.ts).** A linear discriminant uses color and texture to separate plants from alleys. Parcel combines standardized height and plant probability with NDVI and NDRE when the required bands are available. It moves each row together, then fits opposite plot edges along and across the row.
 4. **[Check the shifts](lib/shift-safety.ts).** Parcel limits the combined row and plot shift along the long axis to the chosen limit. It rejects jumps beyond half the plot length and moves that push a boundary farther outside the mosaic (mosaic_edge). It checks neighbors and overlaps. Touching plots may stay fixed because there is no free space between them. Review warnings and compare **Original** with **Re-centered** before using the results.
 
-**Experimental RGB alignment in v1.3.0.** Parcel measures green cover along and across each original plot. It looks for two distinct edges at a plausible spacing. Agreement with the height and color fit allows a weaker pair of edges. Each proposed move must improve the balance between the edges and retain at least as much sampled green cover. Uncertain directions stay at their original coordinates. Neighbor checks can reject a move. The plot keeps its shape, orientation and identifiers.
+**Experimental RGB alignment in v1.3.1.** Parcel locates paired green edges along the plot. For plots at least three times as long as they are wide, it also checks 11 cross-sections for a single plant band. At least six sections must agree, with support from both halves. Parcel uses their median center only when the move improves centering in a majority of usable sections and preserves sampled green cover.
+
+If the sections are inconclusive, Parcel uses the [v1.3.0](https://github.com/joseluislandivars/parcel/tree/24e7fd98c6313912c8dfcd43ecf6a56f611c0c56) paired-edge fit across the plot. Neighboring plots can veto these fallback moves. A disagreement no longer resets an entire RGB row. Limits on movement, mosaic extent and overlap still apply. Each plot keeps its shape, orientation and identifiers.
 
 The method assumes no particular sun direction. Sparse plants, dry vegetation and weeds can still confuse the fit. A DSM is still required. Multispectral runs with NIR retain the previous fit. This branch is awaiting field evaluation. [Stable v1.2.8](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.8).
 
@@ -108,7 +110,7 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
 ## How to cite
 
-Jose L. Landivar Scott (2026). *Parcel* ([v1.3.0 experiment](https://github.com/joseluislandivars/parcel/tree/experiment/parcel-1.3.0)).
+Jose L. Landivar Scott (2026). *Parcel* ([v1.3.1 experiment](https://github.com/joseluislandivars/parcel/tree/experiment/parcel-1.3.0)).
 
 ## Support
 

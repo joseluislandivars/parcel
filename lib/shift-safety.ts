@@ -79,7 +79,11 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
     if (Math.abs(v - limited) > 1e-10) { setAcross(shift, axis, limited); flag(shift, "v_clamped"); }
   }
   const rows = new Map<number, PlotShift[]>();
-  for (const shift of shifts) rows.set(shift.row, [...(rows.get(shift.row) ?? []), shift]);
+  // RGB displacements already have local evidence and neighbor checks.
+  // Only the legacy path uses a row-wide median and whole-row rollback.
+  if (!preserveInput) {
+    for (const shift of shifts) rows.set(shift.row, [...(rows.get(shift.row) ?? []), shift]);
+  }
   for (const group of rows.values()) {
     const first = plotById.get(group[0].id); if (!first || group.length < 2) continue;
     const axis = axes(first);
@@ -87,12 +91,7 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
     for (const shift of group) {
       const value = shift.dx * axis.vx + shift.dy * axis.vy;
       if (Math.abs(value - middle) <= params.nbTol / metresPerUnit) continue;
-      if (preserveInput) {
-        // Never add a row offset to an RGB plot held at its input position.
-        const own = limits.get(shift.id)!.axis;
-        if (Math.abs(shift.dx * own.vx + shift.dy * own.vy) < 1e-10) continue;
-        setAcross(shift, own, 0);
-      } else setAcross(shift, axis, middle);
+      setAcross(shift, axis, middle);
       flag(shift, "v_nb_outlier");
     }
   }
@@ -156,11 +155,7 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
     const first = plotById.get(group[0].id); if (!first || group.length < 2) continue;
     const axis = axes(first);
     const middle = median(group.map((s) => s.dx * axis.vx + s.dy * axis.vy));
-    if (group.some((s) => {
-      const own = limits.get(s.id)?.axis;
-      if (preserveInput && own && Math.abs(s.dx * own.vx + s.dy * own.vy) < 1e-10) return false;
-      return Math.abs(s.dx * axis.vx + s.dy * axis.vy - middle) > params.nbTol / metresPerUnit;
-    })) {
+    if (group.some((s) => Math.abs(s.dx * axis.vx + s.dy * axis.vy - middle) > params.nbTol / metresPerUnit)) {
       for (const shift of group) { if (shift.dx || shift.dy) flag(shift, "v_nb_outlier"); shift.dx = 0; shift.dy = 0; }
     }
   }

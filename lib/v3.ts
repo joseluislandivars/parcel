@@ -510,6 +510,78 @@ function greenShift(
   return gain >= 0 ? centre : null;
 }
 
+// For long single strips, give the sparse and dense ends equal votes.
+// Work in the original plot frame so an along-row fit cannot bias this axis.
+function stripCentre(
+  axis: Axis, grid: Grid, valid: Uint8Array, green: Green, params: Params, scale: number,
+): number | null {
+  const half = axis.W / 2;
+  const limit = Math.min(params.clampV / scale, half);
+  const step = Math.max(grid.res, 0.015 / scale, half / 128);
+  if (axis.L < 3 * axis.W || half < 5 * step || limit <= 0) return null;
+  const end = Math.floor(half / step);
+  const n = Math.ceil((half + limit) / step) + 3;
+  const sections: { section: number; centre: number; counts: Uint8Array }[] = [];
+  for (let section = -5; section <= 5; section++) {
+    const counts = new Uint8Array(2 * n + 1);
+    let complete = true;
+    for (let i = 0; i < counts.length; i++) {
+      const v = (i - n) * step;
+      let seen = 0;
+      for (let lane = -2; lane <= 2; lane++) {
+        const u = (section * 0.08 + lane * 0.015) * axis.L;
+        const x = axis.cx + u * axis.ux + v * axis.vx;
+        const y = axis.cy + u * axis.uy + v * axis.vy;
+        const col = Math.floor((x - grid.originX) / grid.res);
+        const row = Math.floor((grid.originY - y) / grid.res);
+        if (row < 0 || col < 0 || row >= grid.height || col >= grid.width) continue;
+        const k = row * grid.width + col;
+        if (!valid[k]) continue;
+        seen++;
+        if (green(k)) counts[i]++;
+      }
+      if (seen < 4) { complete = false; break; }
+    }
+    if (!complete) continue;
+
+    // Require one distinct plant band between visible gaps. Bridge only
+    // isolated holes, and discard ambiguous sections with multiple bands.
+    let centre: number | null = null;
+    const inBand = (i: number) => counts[i] >= 2 ||
+      (i > 0 && i < 2 * n && counts[i - 1] >= 2 && counts[i + 1] >= 2);
+    for (let i = 0; i <= 2 * n;) {
+      if (!inBand(i)) { i++; continue; }
+      const start = i;
+      while (i <= 2 * n && inBand(i)) i++;
+      const width = (i - start) * step;
+      const mid = ((start + i - 1) / 2 - n) * step;
+      if (start === 0 || i > 2 * n || width < Math.max(3 * step, 0.12 * axis.W) ||
+          width > 1.5 * axis.W || Math.abs(mid) > Math.min(half, limit + 0.2 * axis.W)) continue;
+      if (centre != null) { centre = null; break; }
+      centre = mid;
+    }
+    if (centre != null) sections.push({ section, centre, counts });
+  }
+  if (sections.length < 6) return null;
+  const middle = median(sections.map((s) => s.centre));
+  const support = sections.filter((s) => Math.abs(s.centre - middle) <= Math.max(2 * step, 0.15 * axis.W));
+  if (support.length < Math.max(6, 0.7 * sections.length) ||
+      support.filter((s) => s.section < 0).length < 2 ||
+      support.filter((s) => s.section > 0).length < 2) return null;
+  const target = median(support.map((s) => s.centre));
+  const move = Math.max(-limit, Math.min(limit, target));
+  if (Math.abs(move) <= step) return 0;
+  const dir = Math.sign(move);
+  let gain = 0, improved = 0;
+  for (const { centre, counts } of sections) {
+    if (Math.abs(centre - move) < Math.abs(centre)) improved++;
+    for (let j = 1; j <= Math.round(Math.abs(move) / step); j++) {
+      gain += counts[n + dir * (end + j)] - counts[n - dir * (end + 1 - j)];
+    }
+  }
+  return gain >= 0 && improved > sections.length / 2 ? move : null;
+}
+
 function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void, rgb?: Bands, valid?: Uint8Array): PlotShift[] {
   const green = valid && rgb ? vegetation(rgb, valid) : null;
   const byRow = new Map<number, Plot[]>();
@@ -574,11 +646,12 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
       const original = { ...item.axis, cx: item.axis.cx - base.dx, cy: item.axis.cy - base.dy };
       const u = greenShift(original, true, grid, valid, green, params, metrePerUnit,
         uOk ? base.dx * ux + base.dy * uy + du : null);
-      const v = greenShift(original, false, grid, valid, green, params, metrePerUnit,
+      const strip = stripCentre(original, grid, valid, green, params, metrePerUnit);
+      const v = strip ?? greenShift(original, false, grid, valid, green, params, metrePerUnit,
         vOk ? -base.dx * uy + base.dy * ux + dv : null);
       if (u == null) flag.push("u_weak");
       if (v == null) flag.push("v_weak");
-      return { ...item, du: u ?? 0, dv: v ?? 0, uOk: u != null, vOk: v != null, flag };
+      return { ...item, du: u ?? 0, dv: v ?? 0, uOk: u != null, vOk: v != null, stripSupported: strip != null, flag };
     }
     if (!uOk) flag.push("u_weak");
     if (!vOk) flag.push("v_weak");
@@ -590,7 +663,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
       flag.push("v_clamped");
       dv = Math.max(-params.clampV, Math.min(params.clampV, dv));
     }
-    return { ...item, du, dv, uOk, vOk, flag };
+    return { ...item, du, dv, uOk, vOk, stripSupported: false, flag };
   });
   for (const axis of ["u", "v"] as const) {
     for (const group of byRow.values()) {
@@ -606,7 +679,9 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
         const value = axis === "u" ? item.du : item.dv;
         const ok = axis === "u" ? item.uOk : item.vOk;
         if (green) {
-          // A neighbor may veto a move but cannot supply a missing one.
+          // Adjacent input boxes may have different initial offsets.
+          // A majority of independent sections can resolve that disagreement.
+          if (axis === "v" && item.stripSupported) continue;
           if (ok && value !== 0 && nearest.length >= 2 && Math.abs(value - med) > params.nbTol / metrePerUnit) {
             item.flag.push(axis === "u" ? "u_nb_outlier" : "v_nb_outlier");
             if (axis === "u") item.du = 0;

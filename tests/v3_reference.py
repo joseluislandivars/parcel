@@ -337,6 +337,58 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
                    for j in range(1, int(abs(centre) / step + 0.5) + 1))
         return centre if gain >= 0 else None
 
+    def strip_centre(rec):
+        length, width = rec["L"], rec["Wd"]
+        half = width / 2
+        limit = min(params["clampV"], half)
+        step = max(res, 0.015, half / 128)
+        if length < 3 * width or half < 5 * step or limit <= 0:
+            return None
+        end = int(half / step)
+        n = int(np.ceil((half + limit) / step)) + 3
+        sections = []
+        cx, cy = rec["origin"]
+        for section in range(-5, 6):
+            u = (section * 0.08 + np.arange(-2, 3)[:, None] * 0.015) * length
+            v = np.arange(-n, n + 1) * step
+            col = np.floor((cx + u * rec["ux"] - v * rec["uy"] - minx) / res).astype(int)
+            row = np.floor((maxy - (cy + u * rec["uy"] + v * rec["ux"])) / res).astype(int)
+            k = (row.clip(0, H - 1), col.clip(0, W - 1))
+            good = (row >= 0) & (row < H) & (col >= 0) & (col < W) & valid[k]
+            if np.any(good.sum(0) < 4):
+                continue
+            excess = 2 * g[k] - r[k] - b[k]
+            counts = (good & (r[k] < 0.95 * g[k]) & (b[k] < 0.95 * g[k]) &
+                      (excess > 20) & (excess >= threshold * s[k])).sum(0)
+            band = counts >= 2
+            band[1:-1] |= band[:-2] & band[2:]
+            edges = np.flatnonzero(np.diff(np.r_[False, band, False]))
+            centres = []
+            for start, stop in edges.reshape(-1, 2):
+                span = (stop - start) * step
+                mid = ((start + stop - 1) / 2 - n) * step
+                if start == 0 or stop > 2 * n or not max(3 * step, 0.12 * width) <= span <= 1.5 * width:
+                    continue
+                if abs(mid) <= min(half, limit + 0.2 * width):
+                    centres.append(mid)
+            if len(centres) == 1:
+                sections.append((section, centres[0], counts))
+        if len(sections) < 6:
+            return None
+        middle = np.median([q[1] for q in sections])
+        support = [q for q in sections if abs(q[1] - middle) <= max(2 * step, 0.15 * width)]
+        if (len(support) < max(6, 0.7 * len(sections)) or
+                sum(q[0] < 0 for q in support) < 2 or sum(q[0] > 0 for q in support) < 2):
+            return None
+        move = np.clip(np.median([q[1] for q in support]), -limit, limit)
+        if abs(move) <= step:
+            return 0.0
+        direction = int(np.sign(move))
+        gain = sum(counts[n + direction * (end + j)] - counts[n - direction * (end + 1 - j)]
+                   for _, _, counts in sections for j in range(1, int(abs(move) / step + 0.5) + 1))
+        improved = sum(abs(mid - move) < abs(mid) for _, mid, _ in sections)
+        return move if gain >= 0 and improved > len(sections) / 2 else None
+
     recs = []
     prof = {}
     for p in plots:
@@ -390,7 +442,11 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
             dx, dy = s1[rec["i"]]
             base = dx * rec["ux"] + dy * rec["uy"] if ax == "u" else -dx * rec["uy"] + dy * rec["ux"]
             ok = rec[f"{ax}_contrast"] > params["minContrast"] and abs(rec[wcol] - rec[tcol]) <= params["widthTol"]
-            value = green_shift(rec, ax == "u", base + rec[f"d{ax}_raw"] if ok else None)
+            value = strip_centre(rec) if ax == "v" else None
+            if ax == "v":
+                rec["strip_supported"] = value is not None
+            if value is None:
+                value = green_shift(rec, ax == "u", base + rec[f"d{ax}_raw"] if ok else None)
             rec[f"d{ax}"] = value if value is not None else 0.0
             rec[f"acc_{ax}"] = value is not None
             if value is None:
@@ -399,6 +455,8 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         for group in by_row.values():
             peers = [item.copy() for item in group if item[f"acc_{ax}"]]
             for rec in group:
+                if ax == "v" and rec["strip_supported"]:
+                    continue
                 others = [p for p in peers if p["i"] != rec["i"]]
                 others.sort(key=lambda p: abs(p["col"] - rec["col"]))
                 value = rec[f"d{ax}"]
