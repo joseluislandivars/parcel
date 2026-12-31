@@ -1,6 +1,7 @@
 import { version } from "../package.json";
 import { ChevronDown, Laptop } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import { useLocalServerStopped } from "@/components/local-server-status";
 import { useT } from "@/components/locale";
 
 const subscribe = () => () => {};
@@ -9,11 +10,12 @@ const onDevice = () => ["localhost", "127.0.0.1", "[::1]"].includes(window.locat
 export function LocalRun() {
   const t = useT();
   const local = useSyncExternalStore(subscribe, onDevice, () => false);
+  const stopped = useLocalServerStopped();
   return (
     <details className="local-run group mx-4 mt-2 rounded-2xl bg-blue/6 px-3 text-[13px]">
       <summary className="flex cursor-pointer items-center gap-2 py-2.5 font-medium text-blue">
         <Laptop size={16} />
-        {local ? t("Running locally") : t("Large files? Run locally")}
+        {stopped ? t("Stopped") : local ? t("Running locally") : t("Large files? Run locally")}
         <ChevronDown className="ml-auto group-open:rotate-180" size={15} />
       </summary>
       <div className="grid gap-2 pb-3">

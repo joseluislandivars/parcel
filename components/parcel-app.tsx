@@ -10,6 +10,7 @@ import { factor, guidance, inputText, type Unit } from "@/lib/units";
 import { AreaPill } from "@/components/area-pill";
 import { summarizeAreas } from "@/lib/area-pill";
 import { LocalRun } from "@/components/local-run";
+import { useLocalServerStopped } from "@/components/local-server-status";
 import { LanguageToggle, useDocumentLanguage, useT } from "@/components/locale";
 import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
@@ -40,6 +41,7 @@ const PARAM_FIELDS: { key: keyof Params; label: string; step: string }[] = [
 ];
 
 export function ParcelApp() {
+  const stopped = useLocalServerStopped();
   const [unit, setUnit] = useState<Unit>("ft");
   const t = useT();
   useDocumentLanguage();
@@ -393,7 +395,7 @@ export function ParcelApp() {
           </div>
           <LocalRun />
           <UnitPicker unit={unit} change={setUnit} />
-          <fieldset disabled={running || loading} onChangeCapture={() => setResult(null)}>
+          <fieldset disabled={running || loading || stopped} onChangeCapture={() => setResult(null)}>
           <div className="flex flex-col gap-1 px-4 py-2">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
             <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
@@ -434,12 +436,14 @@ export function ParcelApp() {
           </fieldset>
           <div className="px-4 pb-3">
             <div className="flex gap-2">
-              <Button className="flex-1" variant={running ? "secondary" : "primary"} disabled={loading} onClick={running ? stopRun : run}>
-                {running ? t("Cancel") : t("Align plots")}
+              <Button className="flex-1" variant={running ? "secondary" : "primary"} disabled={stopped || loading} onClick={running ? stopRun : run}>
+                {stopped ? t("Stopped") : running ? t("Cancel") : t("Align plots")}
               </Button>
               <Button disabled={loading || running} onClick={clearAll}>{t("Clear")}</Button>
             </div>
-            {progress ? (
+            {stopped ? (
+              <div role="status" className="mt-3 text-xs text-muted">{t("Stopped")}</div>
+            ) : progress ? (
               <div role="status" className="mt-3">
                 <div className="mb-1 flex justify-between text-xs text-muted">
                   <span className="task-progress">{t(progress.label)}</span>
@@ -463,13 +467,13 @@ export function ParcelApp() {
               <div className="mt-3">
                 <h2 className="mb-2 text-sm font-medium">{t("Downloads")}</h2>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => void download("csv")}>{t("CSV")}</Button>
-                  <Button size="sm" onClick={() => void download("xlsx")}>{t("Excel")}</Button>
-                  <Button size="sm" onClick={() => void download("geojson")}>{t("GeoJSON")}</Button>
-                  <Button size="sm" onClick={() => void download("shp")}>{t("Shapefile")}</Button>
+                  <Button size="sm" disabled={stopped} onClick={() => void download("csv")}>{t("CSV")}</Button>
+                  <Button size="sm" disabled={stopped} onClick={() => void download("xlsx")}>{t("Excel")}</Button>
+                  <Button size="sm" disabled={stopped} onClick={() => void download("geojson")}>{t("GeoJSON")}</Button>
+                  <Button size="sm" disabled={stopped} onClick={() => void download("shp")}>{t("Shapefile")}</Button>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => void download("gpkg")}>{t("GeoPackage")}</Button>
+                  <Button size="sm" disabled={stopped} onClick={() => void download("gpkg")}>{t("GeoPackage")}</Button>
                 </div>
               </div>
             </div>
