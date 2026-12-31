@@ -11,7 +11,7 @@ Pause after zooming in to see a sharper window on compatible 8-bit RGB GeoTIFFs.
 
 ## Run locally
 
-[Download Parcel for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.2.2/parcel-1.2.2.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
+[Download Parcel v1.3.1 for macOS or Windows](https://github.com/joseluislandivars/parcel/releases/download/v1.3.1/parcel-1.3.1.zip) and extract the ZIP. The launcher sets up Node.js 24 automatically. The first launch needs internet and may take a few minutes.
 
 - **Windows** — Double-click **Start.cmd** in the extracted folder.
 - **macOS** — In Finder, right-click the extracted folder, choose **Open in Terminal** and run the command below.
@@ -46,6 +46,12 @@ Each worker reuses decoded imagery between rows of the same run, with up to 96 M
 2. **Estimate canopy height.** Parcel uses a supplied canopy height model (CHM) first. Otherwise it subtracts an aligned digital terrain model (DTM) from the DSM. If the DTM is missing or registration fails, it subtracts the local fifth percentile of surface height in a 3 m window.
 3. **[Fit the rows and plots](lib/v3.ts).** A linear discriminant uses color and texture to separate plants from alleys. Parcel combines standardized height and plant probability with NDVI and NDRE when the required bands are available. It moves each row together, then fits opposite plot edges along and across the row.
 4. **[Check the shifts](lib/shift-safety.ts).** Parcel limits the combined row and plot shift along the long axis to the chosen limit. It rejects jumps beyond half the plot length and moves that push a boundary farther outside the mosaic (mosaic_edge). It checks neighbors and overlaps. Touching plots may stay fixed because there is no free space between them. Review warnings and compare **Original** with **Re-centered** before using the results.
+
+**RGB alignment.** Parcel locates paired green edges along the plot. For plots at least three times as long as they are wide, it also checks 11 cross-sections for a single plant band. At least six sections must agree, with support from both halves. Parcel uses their median center only when the move improves centering in a majority of usable sections and preserves sampled green cover.
+
+If the sections are inconclusive, Parcel uses the paired-edge fit across the plot. Neighboring plots can veto these fallback moves. A disagreement no longer resets an entire RGB row. Limits on movement, mosaic extent and overlap still apply. Each plot keeps its shape, orientation and identifiers.
+
+The method assumes no particular sun direction. Sparse plants, dry vegetation and weeds can still confuse the fit. A DSM is still required. Multispectral runs with NIR retain the previous fit. Review the overlay before using the results. [Previous release v1.2.9](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.9).
 
 **Row assignment.** Parcel respects supplied row and column numbers. When inferring rows, it limits how far a group of centers can spread across the field. If staggered centers would join several rows together, Parcel checks whether the columns have equal counts, consistent spacing and little drift. Only then does it match plots by their position within each column. Check inferred numbering before applying a row filter.
 
@@ -82,6 +88,14 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
   **Plant classification.** Background on linear discriminant analysis. Parcel [classifies plant and soil pixels](lib/v3.ts) from color and texture. The row alignment and [shift checks](lib/shift-safety.ts) are Parcel’s own implementation.
 
+- Otsu, N. (1979). [A threshold selection method from gray-level histograms](https://doi.org/10.1109/TSMC.1979.4310076). *IEEE Transactions on Systems, Man, and Cybernetics*, 9(1), 62–66.
+
+  Parcel adapts Trace’s 128-bin threshold for normalized excess green. The sample cap of 65,536 grid cells and the sensitivity settings are local choices.
+
+- Patrignani, A., & Ochsner, T. E. (2015). [Canopeo: A powerful new tool for measuring fractional green canopy cover](https://doi.org/10.2134/agronj15.0150). *Agronomy Journal*, 107(6), 2312–2320.
+
+  Parcel uses the RGB ratios and excess green test to estimate cover. The alignment rules are local to Parcel and require independent field validation.
+
 ### Data
 
 - Sajjad, N., Kamilaris, A., Pallides, A., & Padubidri, C. (2026). [UAV-LiDAR Dataset for High-Throughput Phenotyping of Triticale and Durum Wheat Genotypes in Athalassa, Cyprus (2024–2025)](https://doi.org/10.5281/zenodo.23529043). *Zenodo*, record 23529043. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -90,13 +104,17 @@ Developed by **Jose L. Landivar Scott**. Parcel is a personal project and is not
 
 ### Software
 
+- Landivar Scott, J. L. (2026). [Trace v1.2.6](https://github.com/joseluislandivars/trace/tree/v1.2.6). GitHub, MIT.
+
+  Parcel adapts Trace’s automatic vegetation mask to sample existing plots.
+
 - Schindler, F., & contributors. [GeoTIFF.js](https://github.com/geotiffjs/geotiff.js), v3.0.5. GitHub, MIT.
 
   Reads image windows for plot alignment.
 
 ## How to cite
 
-Jose L. Landivar Scott (2026). *Parcel* ([v1.2.2](https://github.com/joseluislandivars/parcel/releases/tag/v1.2.2)).
+Jose L. Landivar Scott (2026). *Parcel* ([v1.3.1](https://github.com/joseluislandivars/parcel/releases/tag/v1.3.1)).
 
 ## Support
 

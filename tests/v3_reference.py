@@ -207,9 +207,14 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         X = cx + UU * uv[0] + VV * vv[0]
         Y = cy + UU * uv[1] + VV * vv[1]
         img = ndimage.map_coordinates(f, [(maxy - Y) / res - 0.5, (X - minx) / res - 0.5], order=1, mode="nearest")
-        return us, vs, img
+        coords = [(maxy - Y) / res - 0.5, (X - minx) / res - 0.5]
+        red, green, blue = [ndimage.map_coordinates(band, coords, order=1, mode="nearest") for band in (r, g, b)]
+        total = red + green + blue
+        with np.errstate(invalid="ignore", divide="ignore"):
+            excess = (3 * green - 2.4 * red - blue) / total
+        return us, vs, img, total / 3, excess
 
-    def stepfit(x, p, lo_exp, hi_exp, wtarget=None):
+    def stepfit(x, p, lo_exp, hi_exp, wtarget=None, balanced=False):
         c1 = np.where(np.abs(x - lo_exp) <= params["edgeWin"])[0]
         c2 = np.where(np.abs(x - hi_exp) <= params["edgeWin"])[0]
         cs = np.r_[0, np.cumsum(p)]
@@ -229,10 +234,17 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
             nout = N - nin
             sout = tot - sin
             sout2 = tot2 - sin2
-            sse = (sin2 - sin**2 / nin) + (sout2 - sout**2 / nout)
+            background = sout2 - sout**2 / nout
+            mean = sout / nout
+            if balanced and i1 > 0:
+                left = cs2[i1] - cs[i1]**2 / i1
+                right = tot2 - cs2[j] - (tot - cs[j])**2 / (N - j)
+                background = (left / i1 + right / (N - j)) * nout / 2
+                mean = (cs[i1] / i1 + (tot - cs[j]) / (N - j)) / 2
+            sse = (sin2 - sin**2 / nin) + background
             k = np.argmin(sse)
             if best is None or sse[k] < best[0]:
-                mi, mo = sin[k] / nin[k], sout[k] / nout[k]
+                mi, mo = sin[k] / nin[k], mean[k]
                 best = (sse[k], x[i1] - st / 2 + st, x[j[k]] - st / 2, mi, mo, np.sqrt(sse[k] / N))
         if best is None:
             return None
@@ -240,12 +252,142 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         return dict(e1=e1, e2=e2, contrast=(mi - mo) / (rs + 1e-6))
 
     def profiles(cx, cy, uv, vv, L, Wd):
-        us, vs, img = sample(cx, cy, uv, vv, L, Wd)
+        us, vs, img, light, excess = sample(cx, cy, uv, vv, L, Wd)
         cu = np.abs(us) <= 0.3 * L
         cv = np.abs(vs) <= 0.3 * Wd
         Pv = ndimage.gaussian_filter1d(img[:, cu].mean(1), 0.03 / st)
-        Pu = ndimage.gaussian_filter1d(img[cv, :].mean(0), 0.03 / st)
+        dark_cut = max(36, 0.62 * np.median(light[cv]))
+        finite = excess[cv][np.isfinite(excess[cv])]
+        green_cut = min(0.12, 0.5 * np.median(finite)) if len(finite) else 0
+        soil = img[(light >= dark_cut) & (excess < green_cut)]
+        alley = np.median(soil) if len(soil) else np.quantile(img, 0.25)
+        shaded = (light < dark_cut) & (~np.isfinite(excess) | (excess < green_cut))
+        Pu = ndimage.gaussian_filter1d(np.where(shaded, alley, img)[cv].mean(0), 0.03 / st)
         return us, vs, Pu, Pv
+
+    # Match the bounded Trace-style histogram on the metric analysis grid.
+    stride = max(1, int(np.ceil(valid.size / 65536)))
+    select = np.flatnonzero(valid.ravel()[::stride]) * stride
+    red, green, blue = [band.ravel()[select].astype(float) for band in (r, g, b)]
+    sample = (2 * green - red - blue) / (red + green + blue)
+    cut = 0.1
+    if sample.size and sample.max() > sample.min():
+        low, high = sample.min(), sample.max()
+        bins = np.floor(127 * (sample - low) / (high - low) + 0.5).astype(int)
+        counts = np.bincount(bins, minlength=128)
+        count = np.cumsum(counts)
+        total = np.cumsum(counts * np.arange(128))
+        rest = sample.size - count
+        with np.errstate(divide="ignore", invalid="ignore"):
+            score = count * rest * (total / count - (total[-1] - total) / rest) ** 2
+        cut = low + np.nanargmax(score) * (high - low) / 127
+    threshold = max(0.015, 0.85 * cut)
+
+    def green_shift(rec, along, prior):
+        length, width = rec["L"], rec["Wd"]
+        half = (length if along else width) / 2
+        limit = min(params["clampU" if along else "clampV"], half)
+        step = max(0.02, res, half / 2048)
+        if half < 5 * step or limit <= 0:
+            return None
+        radius = max(2, min(int(0.16 / step + 0.5), int(half / step / 2)))
+        tolerance = min(params["widthTol"], half * 0.65)
+        window = limit + min(tolerance, params["edgeWin"])
+        n = int(np.ceil((half + window) / step)) + radius + 8
+        distances = np.arange(-n, n + 1) * step
+        lanes = 9 if along else 25
+        d, offset = np.meshgrid(distances, 0.6 * (np.arange(lanes) / (lanes - 1) - 0.5))
+        u, v = (d, offset * width) if along else (offset * length, d)
+        cx, cy = rec["origin"]
+        col = np.floor((cx + u * rec["ux"] - v * rec["uy"] - minx) / res).astype(int)
+        row = np.floor((maxy - (cy + u * rec["uy"] + v * rec["ux"])) / res).astype(int)
+        k = (row.clip(0, H - 1), col.clip(0, W - 1))
+        good = (row >= 0) & (row < H) & (col >= 0) & (col < W) & valid[k]
+        excess = 2 * g[k] - r[k] - b[k]
+        plants = good & (r[k] < 0.95 * g[k]) & (b[k] < 0.95 * g[k]) & (excess > 20) & (excess >= threshold * s[k])
+        count = good.sum(0)
+        fraction = np.where(count >= 0.75 * lanes, plants.sum(0) / np.maximum(1, count), np.nan)
+        body = fraction[(np.abs(distances) <= 0.6 * half) & np.isfinite(fraction)]
+        if body.size * step < 0.9 * half or np.median(body) < 0.25:
+            return None
+        cover = np.median(body)
+        profile = ndimage.gaussian_filter1d(fraction, min(0.04 / step, radius / 3))
+
+        def edge(side):
+            best, score = np.nan, 0
+            offsets = side * np.arange(1, radius + 1)
+            for i in np.flatnonzero(np.abs(distances - side * half) <= window):
+                inner, outer = profile[i - offsets].mean(), profile[i + offsets].mean()
+                if inner >= 0.55 * cover and outer <= 0.5 * cover and inner - outer > score:
+                    best, score = distances[i], inner - outer
+            return best, score
+
+        left, a = edge(-1)
+        right, b_score = edge(1)
+        centre = (left + right) / 2
+        if not np.isfinite(centre) or abs(right - left - 2 * half) > 2 * tolerance or abs(centre) > limit + 1e-9:
+            return None
+        agrees = prior is not None and abs(prior - centre) <= params["nbTol"]
+        if min(a, b_score) < max(0.15 if agrees else 0.22, 0.35 * cover):
+            return None
+        if abs(centre) <= step:
+            return 0.0
+        end, direction = int(half / step), int(np.sign(centre))
+        gain = sum(fraction[n + direction * (end + j)] - fraction[n - direction * (end + 1 - j)]
+                   for j in range(1, int(abs(centre) / step + 0.5) + 1))
+        return centre if gain >= 0 else None
+
+    def strip_centre(rec):
+        length, width = rec["L"], rec["Wd"]
+        half = width / 2
+        limit = min(params["clampV"], half)
+        step = max(res, 0.015, half / 128)
+        if length < 3 * width or half < 5 * step or limit <= 0:
+            return None
+        end = int(half / step)
+        n = int(np.ceil((half + limit) / step)) + 3
+        sections = []
+        cx, cy = rec["origin"]
+        for section in range(-5, 6):
+            u = (section * 0.08 + np.arange(-2, 3)[:, None] * 0.015) * length
+            v = np.arange(-n, n + 1) * step
+            col = np.floor((cx + u * rec["ux"] - v * rec["uy"] - minx) / res).astype(int)
+            row = np.floor((maxy - (cy + u * rec["uy"] + v * rec["ux"])) / res).astype(int)
+            k = (row.clip(0, H - 1), col.clip(0, W - 1))
+            good = (row >= 0) & (row < H) & (col >= 0) & (col < W) & valid[k]
+            if np.any(good.sum(0) < 4):
+                continue
+            excess = 2 * g[k] - r[k] - b[k]
+            counts = (good & (r[k] < 0.95 * g[k]) & (b[k] < 0.95 * g[k]) &
+                      (excess > 20) & (excess >= threshold * s[k])).sum(0)
+            band = counts >= 2
+            band[1:-1] |= band[:-2] & band[2:]
+            edges = np.flatnonzero(np.diff(np.r_[False, band, False]))
+            centres = []
+            for start, stop in edges.reshape(-1, 2):
+                span = (stop - start) * step
+                mid = ((start + stop - 1) / 2 - n) * step
+                if start == 0 or stop > 2 * n or not max(3 * step, 0.12 * width) <= span <= 1.5 * width:
+                    continue
+                if abs(mid) <= min(half, limit + 0.2 * width):
+                    centres.append(mid)
+            if len(centres) == 1:
+                sections.append((section, centres[0], counts))
+        if len(sections) < 6:
+            return None
+        middle = np.median([q[1] for q in sections])
+        support = [q for q in sections if abs(q[1] - middle) <= max(2 * step, 0.15 * width)]
+        if (len(support) < max(6, 0.7 * len(sections)) or
+                sum(q[0] < 0 for q in support) < 2 or sum(q[0] > 0 for q in support) < 2):
+            return None
+        move = np.clip(np.median([q[1] for q in support]), -limit, limit)
+        if abs(move) <= step:
+            return 0.0
+        direction = int(np.sign(move))
+        gain = sum(counts[n + direction * (end + j)] - counts[n - direction * (end + 1 - j)]
+                   for _, _, counts in sections for j in range(1, int(abs(move) / step + 0.5) + 1))
+        improved = sum(abs(mid - move) < abs(mid) for _, mid, _ in sections)
+        return move if gain >= 0 and improved > len(sections) / 2 else None
 
     recs = []
     prof = {}
@@ -255,10 +397,13 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         uv, L, Wd = axes(gm)
         vv = np.array([-uv[1], uv[0]])
         us, vs, Pu, Pv = profiles(c.x, c.y, uv, vv, L, Wd)
-        fv = stepfit(vs, Pv, -Wd / 2, Wd / 2)
-        fu = stepfit(us, Pu, -L / 2, L / 2)
-        prof[p["i"]] = (us, vs, Pu, Pv, uv, vv, L, Wd)
-        recs.append(dict(i=p["i"], row=p["row"], col=p["col"], id=p["id"], L=L, Wd=Wd, ux=uv[0], uy=uv[1],
+        cols = [q["col"] for q in plots if q["row"] == p["row"]]
+        edge_u = len(cols) > 1 and p["col"] in (min(cols), max(cols))
+        edge_v = len(rows) > 1 and p["row"] in (rows[0], rows[-1])
+        fv = stepfit(vs, Pv, -Wd / 2, Wd / 2, balanced=edge_v)
+        fu = stepfit(us, Pu, -L / 2, L / 2, balanced=edge_u)
+        prof[p["i"]] = (us, vs, Pu, Pv, uv, vv, L, Wd, edge_u, edge_v)
+        recs.append(dict(origin=p["geom"].centroid.coords[0], flag="", i=p["i"], row=p["row"], col=p["col"], id=p["id"], L=L, Wd=Wd, ux=uv[0], uy=uv[1],
                          wv0=(fv["e2"] - fv["e1"]) if fv else np.nan, wu0=(fu["e2"] - fu["e1"]) if fu else np.nan))
     # row medians
     by_row = {}
@@ -267,19 +412,19 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
     for recs_r in by_row.values():
         bw = np.nanmedian([r["wv0"] for r in recs_r])
         bl = np.nanmedian([r["wu0"] for r in recs_r])
-        for r in recs_r:
-            r["bw_row"] = bw
-            r["bl_row"] = bl
+        for member in recs_r:
+            member["bw_row"] = bw
+            member["bl_row"] = bl
     out = []
     for rec in recs:
         i = rec["i"]
-        us, vs, Pu, Pv, uv, vv, L, Wd = prof[i]
+        us, vs, Pu, Pv, uv, vv, L, Wd, edge_u, edge_v = prof[i]
         bw, bl = rec["bw_row"], rec["bl_row"]
-        fv = stepfit(vs, Pv, -bw / 2, bw / 2, bw) if np.isfinite(bw) else None
-        fu = stepfit(us, Pu, -bl / 2, bl / 2, bl) if np.isfinite(bl) else None
+        fv = stepfit(vs, Pv, -bw / 2, bw / 2, bw, edge_v) if np.isfinite(bw) else None
+        fu = stepfit(us, Pu, -bl / 2, bl / 2, bl, edge_u) if np.isfinite(bl) else None
         if fv is None or fu is None:
-            fv = fv or stepfit(vs, Pv, -Wd / 2, Wd / 2)
-            fu = fu or stepfit(us, Pu, -L / 2, L / 2)
+            fv = fv or stepfit(vs, Pv, -Wd / 2, Wd / 2, balanced=edge_v)
+            fu = fu or stepfit(us, Pu, -L / 2, L / 2, balanced=edge_u)
         rec["fu"] = fu
         rec["fv"] = fv
         rec["u_e1"] = fu["e1"] if fu else np.nan
@@ -292,38 +437,37 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         rec["bw"] = rec["v_e2"] - rec["v_e1"]
         rec["du_raw"] = (rec["u_e1"] + rec["u_e2"]) / 2
         rec["dv_raw"] = (rec["v_e1"] + rec["v_e2"]) / 2
-    for ax, lim, wcol, tcol in (("u", params["clampU"], "bl", "bl_row"), ("v", params["clampV"], "bw", "bw_row")):
+    for ax, wcol, tcol in (("u", "bl", "bl_row"), ("v", "bw", "bw_row")):
         for rec in recs:
-            okc = np.isfinite(rec[f"{ax}_contrast"]) and rec[f"{ax}_contrast"] > params["minContrast"] and abs(rec[wcol] - rec[tcol]) <= params["widthTol"]
-            rec[f"acc_{ax}"] = bool(okc)
-            d = rec[f"d{ax}_raw"] if okc else 0.0
-            flag = rec.setdefault("flag", "")
-            if not okc:
-                flag += f"{ax}_weak;"
-            if abs(d) > lim:
-                flag += f"{ax}_clamped;"
-                d = float(np.clip(d, -lim, lim))
-            rec[f"d{ax}"] = d
-            rec["flag"] = flag
+            dx, dy = s1[rec["i"]]
+            base = dx * rec["ux"] + dy * rec["uy"] if ax == "u" else -dx * rec["uy"] + dy * rec["ux"]
+            ok = rec[f"{ax}_contrast"] > params["minContrast"] and abs(rec[wcol] - rec[tcol]) <= params["widthTol"]
+            value = strip_centre(rec) if ax == "v" else None
+            if ax == "v":
+                rec["strip_supported"] = value is not None
+            if value is None:
+                value = green_shift(rec, ax == "u", base + rec[f"d{ax}_raw"] if ok else None)
+            rec[f"d{ax}"] = value if value is not None else 0.0
+            rec[f"acc_{ax}"] = value is not None
+            if value is None:
+                rec["flag"] += f"{ax}_weak;"
     for ax in ("u", "v"):
-        for rv, group in by_row.items():
-            acc = [r for r in group if r[f"acc_{ax}"]]
-            rmed = float(np.median([r[f"d{ax}"] for r in acc])) if acc else 0.0
+        for group in by_row.values():
+            peers = [item.copy() for item in group if item[f"acc_{ax}"]]
             for rec in group:
-                nb = [r for r in acc if r["i"] != rec["i"]]
-                if not nb:
+                if ax == "v" and rec["strip_supported"]:
                     continue
-                nb = sorted(nb, key=lambda r: abs(r["col"] - rec["col"]))[:4]
-                med = float(np.median([r[f"d{ax}"] for r in nb]))
-                if (not rec[f"acc_{ax}"]) or abs(rec[f"d{ax}"] - med) > params["nbTol"]:
-                    if rec[f"acc_{ax}"]:
-                        rec["flag"] += f"{ax}_nb_outlier;"
-                    rec[f"d{ax}"] = rmed
+                others = [p for p in peers if p["i"] != rec["i"]]
+                others.sort(key=lambda p: abs(p["col"] - rec["col"]))
+                value = rec[f"d{ax}"]
+                if value and len(others) >= 2 and abs(value - np.median([p[f"d{ax}"] for p in others[:4]])) > params["nbTol"]:
+                    rec[f"d{ax}"] = 0
+                    rec["flag"] += f"{ax}_nb_outlier;"
     results = []
     for rec in recs:
-        dx = s1[rec["i"]][0] + rec["du"] * rec["ux"] - rec["dv"] * rec["uy"]
-        dy = s1[rec["i"]][1] + rec["du"] * rec["uy"] + rec["dv"] * rec["ux"]
-        results.append(dict(id=rec["id"], dx=dx, dy=dy, shift_m=float(np.hypot(dx, dy)), flag=rec["flag"] or "ok", method=method))
+        dx = rec["du"] * rec["ux"] - rec["dv"] * rec["uy"]
+        dy = rec["du"] * rec["uy"] + rec["dv"] * rec["ux"]
+        results.append(dict(id=rec["id"], dx=dx, dy=dy, shift_m=float(np.hypot(dx, dy)), flag=rec["flag"].rstrip(";") or "ok", method=method))
     return results, method
 
 

@@ -60,7 +60,7 @@ export function acrossLimits(plot: Plot, allPlots: Plot[], clamp: number): { axi
 }
 
 /** Apply constraints to total shifts, including the row-level search, in source CRS units. */
-export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampU" | "clampV" | "nbTol">, metresPerUnit = 1, extent?: { minX: number; minY: number; maxX: number; maxY: number }): PlotShift[] {
+export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: Pick<Params, "clampU" | "clampV" | "nbTol">, metresPerUnit = 1, extent?: { minX: number; minY: number; maxX: number; maxY: number }, preserveInput = false): PlotShift[] {
   const shifts = proposed.map((shift) => ({ ...shift, flag: [...new Set(shift.flag.split(";"))].join(";") }));
   const byId = new Map(shifts.map((shift) => [shift.id, shift]));
   const plotById = new Map(plots.map((plot) => [plot.id, plot]));
@@ -79,14 +79,20 @@ export function protectPlotShifts(plots: Plot[], proposed: PlotShift[], params: 
     if (Math.abs(v - limited) > 1e-10) { setAcross(shift, axis, limited); flag(shift, "v_clamped"); }
   }
   const rows = new Map<number, PlotShift[]>();
-  for (const shift of shifts) rows.set(shift.row, [...(rows.get(shift.row) ?? []), shift]);
+  // RGB displacements already have local evidence and neighbor checks.
+  // Only the legacy path uses a row-wide median and whole-row rollback.
+  if (!preserveInput) {
+    for (const shift of shifts) rows.set(shift.row, [...(rows.get(shift.row) ?? []), shift]);
+  }
   for (const group of rows.values()) {
     const first = plotById.get(group[0].id); if (!first || group.length < 2) continue;
     const axis = axes(first);
     const middle = median(group.map((s) => s.dx * axis.vx + s.dy * axis.vy));
     for (const shift of group) {
       const value = shift.dx * axis.vx + shift.dy * axis.vy;
-      if (Math.abs(value - middle) > params.nbTol / metresPerUnit) { setAcross(shift, axis, middle); flag(shift, "v_nb_outlier"); }
+      if (Math.abs(value - middle) <= params.nbTol / metresPerUnit) continue;
+      setAcross(shift, axis, middle);
+      flag(shift, "v_nb_outlier");
     }
   }
   // A row median can exceed an individual plot's safe gap; enforce its own limit again.

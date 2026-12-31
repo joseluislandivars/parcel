@@ -1,3 +1,4 @@
+import { version } from "../package.json";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, unlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -94,7 +95,7 @@ describe.sequential("local stopped-server notice", () => {
 
     const health = await fetch(url + "/api/local-health");
     expect(health.headers.get("cache-control")).toBe("no-store");
-    expect(await health.json()).toEqual({ ok: true, app: "Parcel", version: "1.2.9" });
+    expect(await health.json()).toEqual({ ok: true, app: "Parcel", version });
 
     browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
