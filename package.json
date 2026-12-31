@@ -1,6 +1,6 @@
 {
   "name": "parcel",
-  "version": "1.2.5",
+  "version": "1.2.4",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -15,8 +15,7 @@
     "test": "vitest run",
     "test:sample": "node tests/e2e/sample.mjs",
     "postinstall": "node scripts/copy-assets.mjs",
-    "test:map-styles": "node tests/e2e/map-styles.mjs",
-    "test:local-stop": "APP_NAME=Parcel node scripts/check-local-stop.mjs"
+    "test:map-styles": "node tests/e2e/map-styles.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",

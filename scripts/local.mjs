@@ -53,13 +53,23 @@ async function start() {
   const closeLock = () => { if (lock.listening) lock.close(); };
   const stop = () => {
     stopping = true;
-    if (server) server.kill();
+    if (server && server.exitCode === null && !server.signalCode) server.kill("SIGTERM");
     closeLock();
   };
+  const halt = () => {
+    stop();
+    const force = setTimeout(() => {
+      if (server && server.exitCode === null && !server.signalCode) server.kill("SIGKILL");
+      process.exit(0);
+    }, 2000);
+    force.unref();
+    if (!server || server.exitCode !== null || server.signalCode) process.exit(0);
+    else server.once("exit", () => process.exit(0));
+  };
   process.once("exit", closeLock);
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
-  process.once("SIGHUP", stop);
+  process.once("SIGTERM", halt);
+  process.once("SIGINT", halt);
+  process.once("SIGHUP", halt);
   const stamp = "node_modules/.installed-local";
   const dependencies = dependencyFingerprint();
   if (!existsSync(next) || !existsSync(stamp) || readFileSync(stamp, "utf8") !== dependencies) {
