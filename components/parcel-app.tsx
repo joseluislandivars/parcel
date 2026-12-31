@@ -266,7 +266,7 @@ export function ParcelApp() {
           canvas.toBlob((blob) => {
             if (!current || previewSessionRef.current !== session || ticket !== frame) return;
             if (!blob) return fail();
-            setInputImage({ url: URL.createObjectURL(blob), coordinates, complete: percent === 100 });
+            setInputImage({ url: URL.createObjectURL(blob), coordinates, complete: percent === 100, rasterWidth: rasterInfo.width });
             previewStatusRef.current?.set(percent === 100 ? null : percent);
             if (percent === 100) {
               previewDoneRef.current = true;
@@ -709,6 +709,7 @@ function previewImage(result: RunResult | null): MapImage | null {
   return {
     url: canvas.toDataURL("image/jpeg", 0.82),
     coordinates: [project(west, north), project(east, north), project(east, south), project(west, south)],
+    rasterWidth: grid.width,
   };
 }
 

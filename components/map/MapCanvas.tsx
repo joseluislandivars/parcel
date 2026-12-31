@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/locale";
 import { BASEMAPS, type BasemapId } from "@/components/map/basemaps";
 import { styleKeepingCamera } from "@/lib/map-style";
+import { applyRasterZoom } from "@/lib/raster-zoom";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 setWorkerUrl("/maplibre-gl-worker.mjs");
@@ -14,6 +15,7 @@ export type MapImage = {
   complete?: boolean;
   url: string;
   coordinates: [[number, number], [number, number], [number, number], [number, number]];
+  rasterWidth?: number;
 };
 
 // Reserve space for the controls and the results sheet, including on phones.
@@ -136,6 +138,7 @@ export function MapCanvas({ detailFile, metric,
     const map = mapRef.current;
     if (!map || !map.getSource("original")) return;
     syncImage(map, image, rasterSettings.current);
+    applyRasterZoom(map, image);
     const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(image);
     const key = JSON.stringify(bounds);
     if (bounds && fitted.current !== key) map.fitBounds(bounds, { padding: fieldPadding(), duration: 400, maxZoom: 21 });
@@ -164,6 +167,14 @@ export function MapCanvas({ detailFile, metric,
     const map = mapRef.current;
     if (map && image && detailFile) return watchDetail(map, detailFile, image.coordinates, "ortho");
   }, [image, detailFile]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const sync = () => applyRasterZoom(map, image);
+    sync();
+    map.on("zoom", sync);
+    return () => { map.off("zoom", sync); };
+  }, [image]);
 
   return fallback ? <FallbackMap original={original} shifted={shifted} image={image} zoom={fallbackZoom} showOriginal={showOriginal} showShifted={showShifted} /> : <div ref={node} className="map-root" style={{ position: "absolute", inset: 0 }} />;
 }
@@ -229,6 +240,7 @@ function syncImage(map: Map, image: MapImage | null, settings: { opacity: number
   if (image && current) {
     const spec = current.serialize();
     if (spec.type !== "image" || spec.url !== image.url || JSON.stringify(spec.coordinates) !== JSON.stringify(image.coordinates)) current.updateImage(image);
+    applyRasterZoom(map, image);
     return;
   }
   if (map.getLayer("ortho")) {
@@ -242,7 +254,8 @@ function syncImage(map: Map, image: MapImage | null, settings: { opacity: number
   if (!image) return;
   map.addSource("ortho", { type: "image", url: image.url, coordinates: image.coordinates });
   const before = map.getLayer("original-line") ? "original-line" : undefined;
-  map.addLayer({ id: "ortho", type: "raster", source: "ortho", paint: { "raster-opacity": settings.opacity }, layout: { visibility: settings.visibility } }, before);
+  map.addLayer({ id: "ortho", type: "raster", source: "ortho", paint: { "raster-opacity": settings.opacity, "raster-fade-duration": 0 }, layout: { visibility: settings.visibility } }, before);
+  applyRasterZoom(map, image);
 }
 
 function boundsOf(data: GeoJSON.FeatureCollection | null): [[number, number], [number, number]] | null {
