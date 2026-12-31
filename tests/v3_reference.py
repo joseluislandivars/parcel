@@ -142,6 +142,14 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
 
     f = zs(chm) + 0.5 * zs(Pp)
     f = np.where(np.isfinite(f), f, np.nanmedian(f)).astype(np.float32)
+    filled = bright.copy()
+    filled[~valid] = np.nanmean(bright[valid])
+    smooth_b = ndimage.gaussian_filter(filled, 0.08 / res)
+    local_b = ndimage.uniform_filter(smooth_b, size=max(3, int(round(0.5 / res)) | 1))
+    shadow = valid & (local_b - smooth_b > 24) & (smooth_b < 0.68 * local_b)
+    open_f = f[~shadow]
+    alley_f = np.percentile(open_f, 25) if open_f.size else 0.0
+    f = np.where(shadow, alley_f, f)
     f = ndimage.gaussian_filter(f, 0.05 / res)
     f = (f - f.mean()) / f.std()
 
@@ -165,17 +173,42 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
             return None
         return signal.correlate(f[r0 : r0 + h + 2 * n, c0 : c0 + w + 2 * n], K, mode="valid", method="fft")
 
-    def subpix(m):
+    def subpix(m, geoms):
         n = (m.shape[0] - 1) // 2
-        iy, ix = np.unravel_index(np.argmax(m), m.shape)
+        rect = unary_union(geoms).minimum_rotated_rectangle
+        corners = np.array(rect.exterior.coords)[:4]
+        edges = [corners[1] - corners[0], corners[2] - corners[1]]
+        lengths = [np.hypot(*edge) for edge in edges]
+        uv = edges[int(np.argmax(lengths))] / max(lengths)
+        if uv[0] < 0:
+            uv = -uv
+        vx, vy = -uv[1], uv[0]
+        limit = params["clampV"]
+        best = None
+        iy = ix = n
+        for y in range(m.shape[0]):
+            for x in range(m.shape[1]):
+                across = (x - n) * res * vx - (y - n) * res * vy
+                if across < -limit or across > limit:
+                    continue
+                value = m[y, x]
+                if best is None or value > best or (value == best and (x - n) ** 2 + (y - n) ** 2 < (ix - n) ** 2 + (iy - n) ** 2):
+                    best = value
+                    iy, ix = y, x
 
         def par(a_, b_, c_):
             d = a_ - 2 * b_ + c_
-            return 0.0 if d >= 0 else 0.5 * (a_ - c_) / d
+            # Match the TS port: interpolate only an actual local peak.
+            return 0.0 if b_ < a_ or b_ < c_ or d >= 0 else 0.5 * (a_ - c_) / d
 
         oy = par(m[iy - 1, ix], m[iy, ix], m[iy + 1, ix]) if 0 < iy < m.shape[0] - 1 else 0
         ox = par(m[iy, ix - 1], m[iy, ix], m[iy, ix + 1]) if 0 < ix < m.shape[1] - 1 else 0
-        return (ix + ox - n) * res, -(iy + oy - n) * res
+        dx, dy = (ix + ox - n) * res, -(iy + oy - n) * res
+        across = dx * vx + dy * vy
+        capped = max(-limit, min(limit, across))
+        dx += (capped - across) * vx
+        dy += (capped - across) * vy
+        return dx, dy
 
     rows = sorted({p["row"] for p in plots})
     s1 = {}
@@ -183,7 +216,7 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         ge = [p["geom"] for p in plots if p["row"] == rv]
         idx = [p["i"] for p in plots if p["row"] == rv]
         m = search(ge, params["search"])
-        dx, dy = subpix(m)
+        dx, dy = subpix(m, ge)
         for i in idx:
             s1[i] = (dx, dy)
 
@@ -206,8 +239,19 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         UU, VV = np.meshgrid(us, vs)
         X = cx + UU * uv[0] + VV * vv[0]
         Y = cy + UU * uv[1] + VV * vv[1]
-        img = ndimage.map_coordinates(f, [(maxy - Y) / res - 0.5, (X - minx) / res - 0.5], order=1, mode="nearest")
-        return us, vs, img
+        rr = (maxy - Y) / res - 0.5
+        cc = (X - minx) / res - 0.5
+        img = ndimage.map_coordinates(f, [rr, cc], order=1, mode="nearest")
+        br = ndimage.map_coordinates(bright, [rr, cc], order=1, mode="nearest")
+        rv = ndimage.map_coordinates(r, [rr, cc], order=1, mode="nearest")
+        gv = ndimage.map_coordinates(g, [rr, cc], order=1, mode="nearest")
+        bv = ndimage.map_coordinates(b, [rr, cc], order=1, mode="nearest")
+        sm = rv + gv + bv
+        ex = np.full(br.shape, np.nan)
+        nz = sm > 0
+        rn, gn, bn = rv[nz] / sm[nz], gv[nz] / sm[nz], bv[nz] / sm[nz]
+        ex[nz] = (2 * gn - rn - bn) - (1.4 * rn - gn)
+        return us, vs, img, br, ex
 
     def stepfit(x, p, lo_exp, hi_exp, wtarget=None):
         c1 = np.where(np.abs(x - lo_exp) <= params["edgeWin"])[0]
@@ -240,11 +284,24 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         return dict(e1=e1, e2=e2, contrast=(mi - mo) / (rs + 1e-6))
 
     def profiles(cx, cy, uv, vv, L, Wd):
-        us, vs, img = sample(cx, cy, uv, vv, L, Wd)
+        us, vs, img, br, ex = sample(cx, cy, uv, vv, L, Wd)
         cu = np.abs(us) <= 0.3 * L
         cv = np.abs(vs) <= 0.3 * Wd
-        Pv = ndimage.gaussian_filter1d(img[:, cu].mean(1), 0.03 / st)
-        Pu = ndimage.gaussian_filter1d(img[cv, :].mean(0), 0.03 / st)
+        bright_cut = br[cv, :]
+        ex_cut = ex[cv, :]
+        dark_cut = max(36.0, 0.62 * np.nanmedian(bright_cut)) if np.isfinite(bright_cut).any() else 0.0
+        green_cut = min(0.12, 0.5 * np.nanmedian(ex_cut)) if np.isfinite(ex_cut).any() else 0.0
+        filled = np.where(np.isfinite(br), br, np.nanmean(br))
+        smooth_b = ndimage.gaussian_filter(filled, 0.08 / st)
+        local_b = ndimage.uniform_filter(smooth_b, size=max(3, int(round(0.5 / st)) | 1))
+        moderate = (local_b - smooth_b > 24) & (smooth_b < 0.68 * local_b)
+        deep = (br < dark_cut) & (~np.isfinite(ex) | (ex < green_cut))
+        shaded = moderate | deep
+        soil = img[(~shaded) & (br >= dark_cut) & np.isfinite(ex) & (ex < green_cut)]
+        alley = np.median(soil) if soil.size else np.percentile(img, 25)
+        work = np.where(shaded, alley, img)
+        Pv = ndimage.gaussian_filter1d(work[:, cu].mean(1), 0.03 / st)
+        Pu = ndimage.gaussian_filter1d(work[cv, :].mean(0), 0.03 / st)
         return us, vs, Pu, Pv
 
     recs = []

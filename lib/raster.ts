@@ -138,7 +138,7 @@ export function chooseOverview<T extends { resX: number; resY: number }>(images:
   return best;
 }
 
-type CachedTile = { width: number; height: number; planes: ArrayLike<number>[]; bytes: number };
+type CachedTile = { width: number; height: number; planes: ArrayLike<number>[]; bytes: number; scaleX?: number; scaleY?: number };
 
 type TileCache = {
   limit: number;
@@ -373,6 +373,124 @@ export async function samplePreviewRaster(
   return planes;
 }
 
+const PREVIEW_TILE_CONCURRENCY = 8;
+
+async function mapPool<T>(items: T[], limit: number, run: (item: T) => Promise<void>) {
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      await run(items[index]);
+    }
+  });
+  await Promise.all(workers);
+}
+
+function previewDecodeScale(grid: Grid, image: SourceImage) {
+  const stepX = grid.res / Math.max(image.resX, 1e-12);
+  const stepY = grid.res / Math.max(image.resY, 1e-12);
+  return {
+    scaleX: Math.max(1, Math.floor(stepX / 2)),
+    scaleY: Math.max(1, Math.floor(stepY / 2)),
+  };
+}
+
+function mergeJpegTables(tables: Uint8Array | null, tile: Uint8Array) {
+  if (!tables || tables.length < 4) return tile;
+  const head = tables[tables.length - 2] === 0xff && tables[tables.length - 1] === 0xd9 ? tables.subarray(0, tables.length - 2) : tables;
+  const body = tile.length >= 2 && tile[0] === 0xff && tile[1] === 0xd8 ? tile.subarray(2) : tile;
+  const out = new Uint8Array(head.length + body.length);
+  out.set(head, 0);
+  out.set(body, head.length);
+  return out;
+}
+
+async function nativeJpegTile(
+  image: SourceImage,
+  tx: number,
+  ty: number,
+  scaleX: number,
+  scaleY: number,
+  tables: Uint8Array | null,
+): Promise<CachedTile | null> {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  const compression = Number(image.image.fileDirectory.getValue("Compression") ?? 1);
+  if (compression !== 7 || image.image.getSamplesPerPixel() > 4) return null;
+  const tileWidth = image.image.getTileWidth();
+  const tileHeight = image.image.getTileHeight();
+  const cols = Math.ceil(image.width / tileWidth);
+  const tileIndex = ty * cols + tx;
+  const offset = Number(await image.image.fileDirectory.loadValueIndexed("TileOffsets", tileIndex));
+  const length = Number(await image.image.fileDirectory.loadValueIndexed("TileByteCounts", tileIndex));
+  if (!Number.isSafeInteger(offset) || length <= 0) return null;
+  const slice = new Uint8Array((await image.image.source.fetch([{ offset, length }]))[0]);
+  const jpeg = mergeJpegTables(tables, slice);
+  const width = Math.max(1, Math.ceil(Math.min(tileWidth, image.width - tx * tileWidth) / scaleX));
+  const height = Math.max(1, Math.ceil(Math.min(tileHeight, image.height - ty * tileHeight) / scaleY));
+  try {
+    const copy = new ArrayBuffer(jpeg.byteLength);
+    new Uint8Array(copy).set(jpeg);
+    const bitmap = await createImageBitmap(new Blob([copy], { type: "image/jpeg" }), {
+      resizeWidth: width,
+      resizeHeight: height,
+      resizeQuality: "medium",
+    });
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      return null;
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const planes = [0, 1, 2].map((band) => {
+      const plane = new Uint8Array(canvas.width * canvas.height);
+      for (let i = 0; i < plane.length; i++) plane[i] = rgba[i * 4 + band];
+      return plane;
+    });
+    return { width: canvas.width, height: canvas.height, planes, bytes: planes.reduce((sum, plane) => sum + plane.byteLength, 0), scaleX, scaleY };
+  } catch {
+    return null;
+  }
+}
+
+function coarsenTile(tile: CachedTile, scaleX: number, scaleY: number): CachedTile {
+  if (scaleX <= 1 && scaleY <= 1) return { ...tile, scaleX: 1, scaleY: 1 };
+  const width = Math.max(1, Math.ceil(tile.width / scaleX));
+  const height = Math.max(1, Math.ceil(tile.height / scaleY));
+  const planes = tile.planes.map((plane) => {
+    const out = new Float64Array(width * height);
+    for (let row = 0; row < height; row++) {
+      const srcRow = Math.min(tile.height - 1, row * scaleY);
+      for (let col = 0; col < width; col++) {
+        const srcCol = Math.min(tile.width - 1, col * scaleX);
+        out[row * width + col] = plane[srcRow * tile.width + srcCol];
+      }
+    }
+    return out;
+  });
+  return { width, height, planes, bytes: planes.reduce((sum, plane) => sum + plane.byteLength, 0), scaleX, scaleY };
+}
+
+async function decodePreviewTile(
+  session: RasterSession,
+  image: SourceImage,
+  index: number,
+  tx: number,
+  ty: number,
+  scaleX: number,
+  scaleY: number,
+  tables: Uint8Array | null,
+) {
+  const native = await nativeJpegTile(image, tx, ty, scaleX, scaleY, tables);
+  if (native) {
+    rasterProfile.tileDecodes += 1;
+    return native;
+  }
+  return coarsenTile(await cachedTile(session, image, index, tx, ty), scaleX, scaleY);
+}
+
 async function paintPreviewFromTiles(
   planes: Array<Float32Array | Uint8Array>,
   session: RasterSession,
@@ -390,6 +508,10 @@ async function paintPreviewFromTiles(
 ) {
   const tileWidth = image.image.getTileWidth();
   const tileHeight = image.image.getTileHeight();
+  const { scaleX, scaleY } = previewDecodeScale(grid, image);
+  const compression = Number(image.image.fileDirectory.getValue("Compression") ?? 1);
+  const tables = compression === 7 ? await image.image.fileDirectory.loadValue("JPEGTables") as Uint8Array | undefined : undefined;
+  const jpegTables = tables ? Uint8Array.from(tables) : null;
   const held = new Map<string, CachedTile>();
   const sample = (band: number, col: number, row: number) => {
     const c = Math.max(c0, Math.min(c1 - 1, col));
@@ -399,24 +521,32 @@ async function paintPreviewFromTiles(
     const tile = held.get(`${tx}:${ty}`);
     if (!tile) return NaN;
     const src = tile.planes[band] ?? tile.planes[0];
-    return src[(r - ty * tileHeight) * tile.width + (c - tx * tileWidth)];
+    const localC = Math.max(0, Math.min(tile.width - 1, Math.round((c - tx * tileWidth) / (tile.scaleX ?? 1))));
+    const localR = Math.max(0, Math.min(tile.height - 1, Math.round((r - ty * tileHeight) / (tile.scaleY ?? 1))));
+    return src[localR * tile.width + localC];
   };
-  const tx0 = Math.max(0, Math.floor(c0 / tileWidth));
-  const tx1 = Math.ceil(c1 / tileWidth);
   for (let row = 0; row < grid.height; row++) {
     const y = grid.originY - (row + 0.5) * grid.res;
     const srcRow = (image.maxY - y) / image.resY - 0.5;
     const rA = Math.max(r0, Math.min(r1 - 1, Math.floor(srcRow)));
     const rB = Math.max(r0, Math.min(r1 - 1, rA + 1));
     const needed = new Set<string>();
-    for (const srcR of [rA, rB]) {
-      const ty = Math.floor(srcR / tileHeight);
-      for (let tx = tx0; tx < tx1; tx++) {
-        const key = `${tx}:${ty}`;
-        needed.add(key);
-        if (!held.has(key)) held.set(key, await cachedTile(session, image, index, tx, ty));
+    for (let col = 0; col < grid.width; col++) {
+      const x = grid.originX + (col + 0.5) * grid.res;
+      const srcCol = (x - image.minX) / image.resX - 0.5;
+      const cA = Math.max(c0, Math.min(c1 - 1, Math.floor(srcCol)));
+      const cB = Math.max(c0, Math.min(c1 - 1, cA + 1));
+      for (const srcR of [rA, rB]) {
+        for (const srcC of [cA, cB]) {
+          needed.add(`${Math.floor(srcC / tileWidth)}:${Math.floor(srcR / tileHeight)}`);
+        }
       }
     }
+    const missing = [...needed].filter((key) => !held.has(key));
+    await mapPool(missing, PREVIEW_TILE_CONCURRENCY, async (key) => {
+      const [tx, ty] = key.split(":").map(Number);
+      held.set(key, await decodePreviewTile(session, image, index, tx, ty, scaleX, scaleY, jpegTables));
+    });
     for (const key of [...held.keys()]) if (!needed.has(key)) held.delete(key);
     for (let col = 0; col < grid.width; col++) {
       const x = grid.originX + (col + 0.5) * grid.res;

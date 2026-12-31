@@ -307,6 +307,11 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
     const fill = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     for (let i = 0; i < n; i++) if (!Number.isFinite(f[i])) f[i] = fill;
   }
+  const shadow = shadowMask(bright, valid, H, W, res);
+  const open: number[] = [];
+  for (let i = 0; i < n; i++) if (!shadow[i] && Number.isFinite(f[i])) open.push(f[i]);
+  const alleyF = open.length ? quantile(open, 0.25) : 0;
+  for (let i = 0; i < n; i++) if (shadow[i]) f[i] = alleyF;
   const smooth = gaussianFilter(f, H, W, 0.05 / res);
   let meanF = 0;
   for (let i = 0; i < n; i++) meanF += smooth[i];
@@ -317,6 +322,24 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
   for (let i = 0; i < n; i++) smooth[i] = (smooth[i] - meanF) / stdF;
   const heights = heightOf(chm, lab);
   return { f: smooth, alley: heights.alley, canopy: heights.canopy };
+}
+
+/** Cast shadow is a coherent dark patch beside lit canopy, including moderate west-edge shade. */
+function shadowMask(bright: Float64Array, valid: Uint8Array, H: number, W: number, res: number) {
+  const filled = bright.slice();
+  let sum = 0, n = 0;
+  for (let i = 0; i < filled.length; i++) if (valid[i] && Number.isFinite(filled[i])) { sum += filled[i]; n += 1; }
+  const fill = n ? sum / n : 0;
+  for (let i = 0; i < filled.length; i++) if (!valid[i] || !Number.isFinite(filled[i])) filled[i] = fill;
+  const smooth = gaussianFilter(filled, H, W, 0.08 / Math.max(res, 1e-6));
+  const size = Math.max(3, Math.round(0.5 / Math.max(res, 1e-6)) | 1);
+  const local = boxMean(smooth, H, W, size);
+  const mask = new Uint8Array(bright.length);
+  for (let i = 0; i < bright.length; i++) {
+    if (!valid[i] || !Number.isFinite(local[i]) || local[i] <= 0) continue;
+    if (local[i] - smooth[i] > 24 && smooth[i] < 0.68 * local[i]) mask[i] = 1;
+  }
+  return mask;
 }
 
 function labelPlots(plots: Plot[], grid: Grid) {
@@ -624,10 +647,17 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
   }
   const darkCut = brightCut.length ? Math.max(36, 0.62 * median(brightCut)) : 0;
   const greenCut = exgCut.length ? Math.min(0.12, 0.5 * median(exgCut)) : 0;
+  const shade = bright ? profileShadow(bright, vs.length, us.length) : null;
+  const shadedAt = (i: number) => {
+    if (!bright || !Number.isFinite(bright[i])) return false;
+    const moderate = shade != null && shade[i] === 1;
+    const deep = bright[i] < darkCut && (!exgr || !Number.isFinite(exgr[i]) || exgr[i] < greenCut);
+    return moderate || deep;
+  };
   const soil: number[] = [];
   if (bright && exgr) {
     for (let i = 0; i < img.length; i++) {
-      if (bright[i] >= darkCut && Number.isFinite(exgr[i]) && exgr[i] < greenCut) soil.push(img[i]);
+      if (!shadedAt(i) && bright[i] >= darkCut && Number.isFinite(exgr[i]) && exgr[i] < greenCut) soil.push(img[i]);
     }
   }
   const alley = soil.length ? median(soil) : quantile(Array.from(img), 0.25);
@@ -636,8 +666,7 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
     let count = 0;
     for (let iv = 0; iv < vs.length; iv++) if (cv[iv]) {
       const i = iv * us.length + iu;
-      const shaded = bright && exgr && bright[i] < darkCut && (!Number.isFinite(exgr[i]) || exgr[i] < greenCut);
-      sum += shaded ? alley : img[i];
+      sum += shadedAt(i) ? alley : img[i];
       count += 1;
     }
     Pu[iu] = count ? sum / count : 0;
@@ -646,12 +675,30 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
     let sum = 0;
     let count = 0;
     for (let iu = 0; iu < us.length; iu++) if (cu[iu]) {
-      sum += img[iv * us.length + iu];
+      const i = iv * us.length + iu;
+      sum += shadedAt(i) ? alley : img[i];
       count += 1;
     }
     Pv[iv] = count ? sum / count : 0;
   }
   return { us, vs, Pu: gaussian1d(Pu, 0.03 / 0.01), Pv: gaussian1d(Pv, 0.03 / 0.01) };
+}
+
+function profileShadow(bright: Float64Array, rows: number, cols: number) {
+  const filled = bright.slice();
+  let sum = 0, n = 0;
+  for (let i = 0; i < filled.length; i++) if (Number.isFinite(filled[i])) { sum += filled[i]; n += 1; }
+  const fill = n ? sum / n : 0;
+  for (let i = 0; i < filled.length; i++) if (!Number.isFinite(filled[i])) filled[i] = fill;
+  const smooth = gaussianFilter(filled, rows, cols, 0.08 / 0.01);
+  const size = Math.max(3, Math.round(0.5 / 0.01) | 1);
+  const local = boxMean(smooth, rows, cols, size);
+  const mask = new Uint8Array(bright.length);
+  for (let i = 0; i < bright.length; i++) {
+    if (!Number.isFinite(local[i]) || local[i] <= 0) continue;
+    if (local[i] - smooth[i] > 24 && smooth[i] < 0.68 * local[i]) mask[i] = 1;
+  }
+  return mask;
 }
 
 function stepFit(x: Float64Array, p: Float64Array, lo: number, hi: number, target: number | null, params: Params, balanced = false): Step | null {
@@ -1032,6 +1079,33 @@ function gaussian1d(src: Float64Array, sigma: number) {
     let sum = 0;
     for (let k = -radius; k <= radius; k++) sum += kernel[k + radius] * src[reflectIndex(i + k, src.length)];
     out[i] = sum;
+  }
+  return out;
+}
+
+/** Same reflected window as uniformFilter, using separable running sums. */
+function boxMean(src: Float64Array, h: number, w: number, size: number) {
+  const radius = Math.floor(size / 2);
+  const tmp = new Float64Array(src.length);
+  const out = new Float64Array(src.length);
+  for (let y = 0; y < h; y++) {
+    let sum = 0;
+    for (let k = -radius; k <= radius; k++) sum += src[y * w + reflectIndex(k, w)];
+    tmp[y * w] = sum;
+    for (let x = 1; x < w; x++) {
+      sum += src[y * w + reflectIndex(x + radius, w)] - src[y * w + reflectIndex(x - radius - 1, w)];
+      tmp[y * w + x] = sum;
+    }
+  }
+  const area = size * size;
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let k = -radius; k <= radius; k++) sum += tmp[reflectIndex(k, h) * w + x];
+    out[x] = sum / area;
+    for (let y = 1; y < h; y++) {
+      sum += tmp[reflectIndex(y + radius, h) * w + x] - tmp[reflectIndex(y - radius - 1, h) * w + x];
+      out[y * w + x] = sum / area;
+    }
   }
   return out;
 }
