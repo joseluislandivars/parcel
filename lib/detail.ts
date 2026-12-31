@@ -78,7 +78,8 @@ export function watchDetail(map: Map, file: File, corners: XY[], layer: string, 
           const before = layers[layers.findIndex(item => item.id === layer) + 1]?.id;
           url = URL.createObjectURL(blob);
           map.addSource(id, { type: "image", url, coordinates: [point(l,t), point(r,t), point(r,b), point(l,b)] });
-          map.addLayer({ id, type: "raster", source: id, paint: { "raster-fade-duration": 0 } }, before);
+          const resampling = map.getLayer(layer) && map.getPaintProperty(layer, "resampling") === "nearest" ? "nearest" : "linear";
+          map.addLayer({ id, type: "raster", source: id, paint: { "raster-fade-duration": 0, resampling } }, before);
         });
       };
       job.postMessage({ file, box, side, frame });
