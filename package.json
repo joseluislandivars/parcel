@@ -1,6 +1,6 @@
 {
   "name": "parcel",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -60,7 +60,8 @@
     },
     "eslint-plugin-react@7.37.5": {
       "eslint": "$eslint"
-    }
+    },
+    "ws": "8.23.4"
   },
   "allowScripts": {
     "fsevents": false
