@@ -200,7 +200,7 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
             uv = -uv
         return uv, Ls[k], Ls[1 - k]
 
-    def sample(cx, cy, uv, vv, L, Wd):
+    def sample_profiles(cx, cy, uv, vv, L, Wd):
         us = np.arange(-L / 2 - params["expand"], L / 2 + params["expand"] + 1e-9, st)
         vs = np.arange(-Wd / 2 - params["expand"], Wd / 2 + params["expand"] + 1e-9, st)
         UU, VV = np.meshgrid(us, vs)
@@ -252,7 +252,7 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         return dict(e1=e1, e2=e2, contrast=(mi - mo) / (rs + 1e-6))
 
     def profiles(cx, cy, uv, vv, L, Wd):
-        us, vs, img, light, excess = sample(cx, cy, uv, vv, L, Wd)
+        us, vs, img, light, excess = sample_profiles(cx, cy, uv, vv, L, Wd)
         cu = np.abs(us) <= 0.3 * L
         cv = np.abs(vs) <= 0.3 * Wd
         Pv = ndimage.gaussian_filter1d(img[:, cu].mean(1), 0.03 / st)
