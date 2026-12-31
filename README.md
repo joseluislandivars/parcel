@@ -34,6 +34,10 @@ Measurements default to feet, square feet and acres. Choose **Units** to switch 
 
 Open the plot outlines, RGB mosaic, surface and terrain models from [public/sample](public/sample). Inspect the proposed shifts before accepting them. The original outlines have no added offset. Ordinary 8-bit RGB values retain their byte scale during resampling.
 
+## Data tips
+
+- For best results, fly within about 2 hours of solar noon. Low morning or afternoon sun casts long shadows beside the rows, and Parcel can mistake shadow for canopy, which shifts plots toward the shadow side.
+
 ## How Parcel aligns plots
 
 Each worker reuses decoded imagery between rows of the same run, with up to 96 MiB of cached tiles across its input layers. Other arrays for alignment use additional memory. The row search computes only the valid correlation region and reuses its transform buffers. These are local implementation choices.
