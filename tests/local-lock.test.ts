@@ -1,8 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 const windows = process.platform === "win32";
 const key = createHash("sha256").update(process.cwd()).digest("hex").slice(0, 16);
@@ -83,7 +83,15 @@ async function stopChild(child: ChildProcess) {
   await waitForExit(child);
 }
 
-describe("folder lock", () => {
+describe.sequential("folder lock", () => {
+  beforeAll(() => {
+    if (windows) return;
+    // GitHub verify runs npm test after npm ci and before npm run build.
+    execFileSync(process.execPath, ["scripts/local.mjs", "--check", "--no-open"], {
+      cwd: process.cwd(),
+      stdio: "inherit",
+    });
+  });
   afterEach(() => cleanupSocket());
 
   it.skipIf(windows)("reopens after a real stale Unix socket is left behind", async () => {

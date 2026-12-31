@@ -1,9 +1,10 @@
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync, globSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { dependencyFingerprint, fingerprint } from "./fingerprint.mjs";
 import { localPort } from "./port.mjs";
 const windows = process.platform === "win32";
 const check = process.argv.includes("--check");
@@ -14,14 +15,6 @@ function npm(...args) {
   // All arguments are fixed by the launcher. Invoke npm.cmd through cmd.exe so Node 24 does not warn about shell: true.
   if (windows) execFileSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm.cmd", ...args], { stdio: "inherit" });
   else execFileSync("npm", args, { stdio: "inherit" });
-}
-
-function fingerprint(patterns) {
-  const hash = createHash("sha256").update(process.version + process.platform + process.arch);
-  for (const file of globSync(patterns, { withFileTypes: false }).sort()) {
-    hash.update(file).update(readFileSync(file));
-  }
-  return hash.digest("hex");
 }
 
 async function start() {
@@ -68,7 +61,7 @@ async function start() {
   process.once("SIGINT", stop);
   process.once("SIGHUP", stop);
   const stamp = "node_modules/.installed-local";
-  const dependencies = fingerprint(["package*.json", "scripts/copy-*.mjs"]);
+  const dependencies = dependencyFingerprint();
   if (!existsSync(next) || !existsSync(stamp) || readFileSync(stamp, "utf8") !== dependencies) {
     console.log("Installing packages. The first launch may take a few minutes.");
     npm("ci", "--no-audit", "--no-fund", "--include=dev");
