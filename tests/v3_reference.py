@@ -242,6 +242,7 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         rr = (maxy - Y) / res - 0.5
         cc = (X - minx) / res - 0.5
         img = ndimage.map_coordinates(f, [rr, cc], order=1, mode="nearest")
+        sh = ndimage.map_coordinates(shadow.astype(np.float32), [rr, cc], order=0, mode="nearest")
         br = ndimage.map_coordinates(bright, [rr, cc], order=1, mode="nearest")
         rv = ndimage.map_coordinates(r, [rr, cc], order=1, mode="nearest")
         gv = ndimage.map_coordinates(g, [rr, cc], order=1, mode="nearest")
@@ -251,7 +252,7 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         nz = sm > 0
         rn, gn, bn = rv[nz] / sm[nz], gv[nz] / sm[nz], bv[nz] / sm[nz]
         ex[nz] = (2 * gn - rn - bn) - (1.4 * rn - gn)
-        return us, vs, img, br, ex
+        return us, vs, img, br, ex, sh
 
     def stepfit(x, p, lo_exp, hi_exp, wtarget=None):
         c1 = np.where(np.abs(x - lo_exp) <= params["edgeWin"])[0]
@@ -284,17 +285,14 @@ def run(r, g, b, z, dtm, plots, res, minx, maxy, params):
         return dict(e1=e1, e2=e2, contrast=(mi - mo) / (rs + 1e-6))
 
     def profiles(cx, cy, uv, vv, L, Wd):
-        us, vs, img, br, ex = sample(cx, cy, uv, vv, L, Wd)
+        us, vs, img, br, ex, sh = sample(cx, cy, uv, vv, L, Wd)
         cu = np.abs(us) <= 0.3 * L
         cv = np.abs(vs) <= 0.3 * Wd
         bright_cut = br[cv, :]
         ex_cut = ex[cv, :]
         dark_cut = max(36.0, 0.62 * np.nanmedian(bright_cut)) if np.isfinite(bright_cut).any() else 0.0
         green_cut = min(0.12, 0.5 * np.nanmedian(ex_cut)) if np.isfinite(ex_cut).any() else 0.0
-        filled = np.where(np.isfinite(br), br, np.nanmean(br))
-        smooth_b = ndimage.gaussian_filter(filled, 0.08 / st)
-        local_b = ndimage.uniform_filter(smooth_b, size=max(3, int(round(0.5 / st)) | 1))
-        moderate = (local_b - smooth_b > 24) & (smooth_b < 0.68 * local_b)
+        moderate = sh >= 0.5
         deep = (br < dark_cut) & (~np.isfinite(ex) | (ex < green_cut))
         shaded = moderate | deep
         soil = img[(~shaded) & (br >= dark_cut) & np.isfinite(ex) & (ex < green_cut)]

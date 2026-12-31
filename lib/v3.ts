@@ -93,7 +93,7 @@ export function fitV3(input: {
   chm = clip(chm ?? sub(z, lowPct(zf, H, W, res, 3)), -0.2, 2);
 
   const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
-  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot, { r, g, b });
+  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot, { r, g, b }, feature.shadow);
   return { shifts, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
 }
 
@@ -321,7 +321,7 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
   const stdF = Math.sqrt(varF / n) || 1;
   for (let i = 0; i < n; i++) smooth[i] = (smooth[i] - meanF) / stdF;
   const heights = heightOf(chm, lab);
-  return { f: smooth, alley: heights.alley, canopy: heights.canopy };
+  return { f: smooth, alley: heights.alley, canopy: heights.canopy, shadow };
 }
 
 /** Cast shadow is a coherent dark patch beside lit canopy, including moderate west-edge shade. */
@@ -412,7 +412,7 @@ function distanceToEdges(x: number, y: number, edges: (readonly [number[], numbe
   return best;
 }
 
-function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }): PlotShift[] {
+function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }, shadow?: Uint8Array): PlotShift[] {
   const byRow = new Map<number, Plot[]>();
   for (const plot of plots) {
     const row = plot.row ?? 1;
@@ -436,7 +436,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     const edgeV = rowNumbers.length > 1 && ((plot.row ?? 1) === rowNumbers[0] || (plot.row ?? 1) === rowNumbers[rowNumbers.length - 1]);
     const moved = translateRings(plot, s1.get(plot.id)?.dx ?? 0, s1.get(plot.id)?.dy ?? 0);
     const axis = plotAxes(moved);
-    const prof = profiles(f, grid, axis, params.expand, rgb);
+    const prof = profiles(f, grid, axis, params.expand, rgb, shadow);
     const fu = stepFit(prof.us, prof.Pu, -axis.L / 2, axis.L / 2, null, params, edgeU);
     const fv = stepFit(prof.vs, prof.Pv, -axis.W / 2, axis.W / 2, null, params, edgeV);
     onPlot?.(plotIndex + 1, plots.length);
@@ -602,13 +602,14 @@ function subpix(m: Float64Array, h: number, w: number, res: number, limits: Retu
   return { dx, dy };
 }
 
-function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }) {
+function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?: { r: Float64Array; g: Float64Array; b: Float64Array }, shadow?: Uint8Array) {
   const st = 0.01;
   const us = range(-axis.L / 2 - expand, axis.L / 2 + expand, st);
   const vs = range(-axis.W / 2 - expand, axis.W / 2 + expand, st);
   const img = new Float64Array(vs.length * us.length);
   const bright = rgb ? new Float64Array(vs.length * us.length) : null;
   const exgr = rgb ? new Float64Array(vs.length * us.length) : null;
+  const shade = shadow ? new Uint8Array(vs.length * us.length) : null;
   for (let iv = 0; iv < vs.length; iv++) {
     for (let iu = 0; iu < us.length; iu++) {
       const x = axis.cx + us[iu] * axis.ux + vs[iv] * axis.vx;
@@ -617,6 +618,11 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
       const row = (grid.originY - y) / grid.res - 0.5;
       const i = iv * us.length + iu;
       img[i] = sampleLinear(f, grid.height, grid.width, row, col, true);
+      if (shade && shadow) {
+        const rr = Math.max(0, Math.min(grid.height - 1, Math.round(row)));
+        const cc = Math.max(0, Math.min(grid.width - 1, Math.round(col)));
+        shade[i] = shadow[rr * grid.width + cc];
+      }
       if (rgb && bright && exgr) {
         const rv = sampleLinear(rgb.r, grid.height, grid.width, row, col, true);
         const gv = sampleLinear(rgb.g, grid.height, grid.width, row, col, true);
@@ -647,7 +653,6 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
   }
   const darkCut = brightCut.length ? Math.max(36, 0.62 * median(brightCut)) : 0;
   const greenCut = exgCut.length ? Math.min(0.12, 0.5 * median(exgCut)) : 0;
-  const shade = bright ? profileShadow(bright, vs.length, us.length) : null;
   const shadedAt = (i: number) => {
     if (!bright || !Number.isFinite(bright[i])) return false;
     const moderate = shade != null && shade[i] === 1;
@@ -682,23 +687,6 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number, rgb?:
     Pv[iv] = count ? sum / count : 0;
   }
   return { us, vs, Pu: gaussian1d(Pu, 0.03 / 0.01), Pv: gaussian1d(Pv, 0.03 / 0.01) };
-}
-
-function profileShadow(bright: Float64Array, rows: number, cols: number) {
-  const filled = bright.slice();
-  let sum = 0, n = 0;
-  for (let i = 0; i < filled.length; i++) if (Number.isFinite(filled[i])) { sum += filled[i]; n += 1; }
-  const fill = n ? sum / n : 0;
-  for (let i = 0; i < filled.length; i++) if (!Number.isFinite(filled[i])) filled[i] = fill;
-  const smooth = gaussianFilter(filled, rows, cols, 0.08 / 0.01);
-  const size = Math.max(3, Math.round(0.5 / 0.01) | 1);
-  const local = boxMean(smooth, rows, cols, size);
-  const mask = new Uint8Array(bright.length);
-  for (let i = 0; i < bright.length; i++) {
-    if (!Number.isFinite(local[i]) || local[i] <= 0) continue;
-    if (local[i] - smooth[i] > 24 && smooth[i] < 0.68 * local[i]) mask[i] = 1;
-  }
-  return mask;
 }
 
 function stepFit(x: Float64Array, p: Float64Array, lo: number, hi: number, target: number | null, params: Params, balanced = false): Step | null {
